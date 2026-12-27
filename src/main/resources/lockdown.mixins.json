@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "lockdown.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": ["VariantAbilitiesMixin", "ChangedMeleeMixin", "GrabOnlyMixin", "GrabDescriptionMixin", "InfectionProgressMixin", "StaminaSprintMixin", "StumblePoseMixin", "PlayerJumpMixin", "JumpMovementMixin", "GrabPacketMixin", "SpawnTeleportAccessor", "ReaderDoorPowerMixin", "ReaderDoorSensorMixin", "ManualItemPickupMixin"],
+  "client": ["StalkerShadowMixin", "StaminaClientMixin", "ScentOutlineMixin", "ChatScreenAccessor", "LungeClientMixin", "VoiceHudMixin", "DropRenderMixin", "ManualItemPickupMixin$TargetableItem"],
+  "injectors": { "defaultRequire": 1 }
+}

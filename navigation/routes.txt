@@ -1,0 +1,20 @@
+# Задача | последовательность методов
+Создание лобби|LobbyScreen.buildCreate HealthSync.request Lockdown.lobbyRequest LobbyRoom.handle
+Начало раунда|LobbyRoom.start Lockdown.startLobby Lockdown.start Lockdown.prepareSpawns Lockdown.begin Lockdown.launchRound
+Параллельные игры|Lockdown.reserveArena ArenaInstance.copy Lockdown.tickRound Lockdown.finish
+Стамина и усталость|Lockdown.updatePhysicalState Stamina.update Stamina.advance RoundHud.renderStamina
+Здоровье и броня|Lockdown.roundHit Lockdown.takeSegment Lockdown.Vitals.sync RoundHud.render
+Удар и захват|Lockdown.hunterSkill Lockdown.updateLunges Lockdown.attachGrab Lockdown.updateGrabs
+Способности классов|Lockdown.ability Lockdown.startCooldown Lockdown.syncProfile RoundHud.renderAbility
+Генератор и скилчек|Lockdown.lockAccessDoors GeneratorObjective.use GeneratorObjective.tick GeneratorDisplay.squareCheck GeneratorDisplay.keyEvent GeneratorDisplay.answer HealthSync.generatorInput Lockdown.generatorInput GeneratorObjective.input GeneratorCheck.grade GeneratorObjective.finishCheck
+Лифты, вентили и провода|ExitObjective.use StandardObjectives.use DeviceGame.Session.beginStage DeviceGame.Session.advance DeviceGame.Session.input DeviceDisplay.render
+Выходы и победа|RoundRules.opensAt ExitObjective.tick ExitStatus.evaluate ExitStatus.open Lockdown.escape Lockdown.checkWin Lockdown.conclude
+Требования выходов|ExitObjective.tick ExitStatus.evaluate HealthSync.exits RoundHud.renderExits ProfileScreen.renderExit
+Коробки и ключ-карты|StandardObjectives.inspectArena StandardObjectives.search StandardObjectives.nextCard StandardObjectives.giveCard
+Очки за побег|ExitObjective.tick Lockdown.evacuate Lockdown.escape RoundPoints.escape Lockdown.award WorldStats.addPoints LobbyScreen.renderStats
+Очки за задачи|GeneratorObjective.tick Lockdown.generatorStarted RoundPoints.generatorShares Lockdown.objectiveCompleted Lockdown.award WorldStats.addPoints RoundHud.render
+Очки за убийство|Lockdown.eliminate RoundPoints.kill Lockdown.award WorldStats.addPoints
+Лут на полу|FloorLootSpawns.reset Lockdown.openLoot RoundHud.renderLootHint
+Кейпады и двери|MapTools.use AccessControl.changeLink AccessControl.setZone AccessControl.setDoor
+Строительство карты|MapToolScreen.choose MapTools.use MapTools.useOnFloor ArenaSetup.markPoint
+Микрофон и громкоговорители|Intercom.use Intercom.select Intercom.relay

@@ -1,0 +1,38 @@
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="All Rights Reserved"
+[[mods]]
+modId="lockdown"
+version="0.11.50-test"
+displayName="Changed: Lockdown"
+description='''Asymmetric PvP round controller for Changed: MC. Player roles, countdown, Changed transformations, round administration. No bundled Changed assets.'''
+[[dependencies.lockdown]]
+modId="forge"
+mandatory=true
+versionRange="[47,48)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.lockdown]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.lockdown]]
+modId="changed"
+mandatory=true
+versionRange="[0.15.7,0.15.8)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.lockdown]]
+modId="voicechat"
+mandatory=true
+versionRange="[1.20.1-2.6.28,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.lockdown]]
+modId="sound_physics_remastered"
+mandatory=true
+versionRange="[1.20.1-1.5.1,)"
+ordering="AFTER"
+side="CLIENT"

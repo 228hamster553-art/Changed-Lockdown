@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "changed:custom/speaker",
+      "y": 0
+    },
+    "facing=east": {
+      "model": "changed:custom/speaker",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "changed:custom/speaker",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "changed:custom/speaker",
+      "y": 270
+    }
+  }
+}

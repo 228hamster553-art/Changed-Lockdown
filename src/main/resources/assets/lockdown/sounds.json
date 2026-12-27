@@ -1,0 +1,7 @@
+{
+  "lobby.skyline": {"sounds":[{"name":"lockdown:lobby/skyline","stream":true}]},
+  "lobby.nightshade": {"sounds":[{"name":"lockdown:lobby/nightshade","stream":true}]},
+  "lobby.bubble_blue": {"sounds":[{"name":"lockdown:lobby/bubble_blue","stream":true}]},
+  "lobby.please_hold": {"sounds":[{"name":"lockdown:lobby/please_hold","stream":true}]},
+  "lobby.stargaze": {"sounds":[{"name":"lockdown:lobby/stargaze","stream":true}]}
+}

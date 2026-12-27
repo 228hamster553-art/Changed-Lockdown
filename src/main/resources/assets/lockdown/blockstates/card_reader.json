@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"changed:block/keypad","y":90},"facing=east":{"model":"changed:block/keypad","y":180},"facing=south":{"model":"changed:block/keypad","y":270},"facing=west":{"model":"changed:block/keypad"}}}

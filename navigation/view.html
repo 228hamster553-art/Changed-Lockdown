@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changed: Lockdown · Навигатор</title>
+<style>
+:root{color-scheme:dark;--bg:#101418;--panel:#161c21;--line:#2b363f;--muted:#a3b0bb;--accent:#9dd6e0;--text:#e5e9ec;--mono:Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",sans-serif}button,input,textarea,select{font:inherit;color:inherit;background:#182127;border:1px solid var(--line);border-radius:5px;padding:8px 12px}button{cursor:pointer}button:hover,button:focus-visible,summary:hover{background:#24323b;color:var(--accent)}button:disabled{opacity:.45;cursor:default}input:focus,textarea:focus,select:focus{outline:1px solid var(--accent)}button.active,.primary{color:var(--accent);border-color:#507785;background:#1a3039}.danger{color:#edaa9c}.muted{color:var(--muted)}[hidden]{display:none!important}header,nav,.row,.toolbar{display:flex;align-items:center;gap:8px}header{height:66px;border-bottom:1px solid var(--line);padding:0 22px;gap:25px}h1{font-size:19px;letter-spacing:-.4px;margin:0}h2{font-size:21px;margin:7px 0;overflow-wrap:anywhere}h3{margin:20px 0 7px;font-size:14px}small,.small{font-size:12px}header .muted{margin-left:auto;font:12px var(--mono)}nav button,.plain{border:0;background:transparent}nav button{padding:9px 18px}main{display:grid;grid-template-columns:clamp(280px,29vw,425px) minmax(0,1fr);height:calc(100dvh - 66px)}aside,article{overflow:auto;min-width:0}aside{background:var(--panel);border-right:1px solid var(--line);padding:16px}article{padding:24px 30px}.search{display:flex;gap:6px;position:sticky;top:-16px;background:var(--panel);padding:8px 0 12px;z-index:1}.search input{width:100%;min-width:0}.search button{padding:7px 10px}.tree{margin-top:8px}summary{cursor:pointer;padding:7px 5px;user-select:none;border-radius:4px}summary b{font-weight:550}summary span{float:right;color:var(--muted);font-size:12px}details details{margin-left:10px}details .leaf{margin-left:10px;width:calc(100% - 10px)}.leaf{background:transparent;display:block;text-align:left;border:0;padding:5px 8px;overflow-wrap:anywhere;width:100%;color:#d8dfe4}.leaf.active{box-shadow:inset 2px 0 var(--accent)}.symbol{font-family:var(--mono);font-size:13px}.sig{color:var(--muted);font-size:12px}.route{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:9px 0 16px}.route button{font:13px var(--mono);padding:6px 9px;overflow-wrap:anywhere;max-width:100%}.route .active{color:var(--accent)}.path{font:12px/1.6 var(--mono);overflow-wrap:anywhere;color:var(--muted)}.toolbar{flex-wrap:wrap;margin:15px 0}pre{background:#0b0f12;border:1px solid var(--line);padding:12px 0;overflow:auto;font:13px/1.65 var(--mono);tab-size:4;max-height:58vh}pre span{display:block;min-width:max-content;padding-right:20px}pre span:hover{background:#1b282f}pre i{display:inline-block;width:60px;text-align:right;margin-right:18px;font-style:normal;color:#81919c;user-select:none}.links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.links .leaf{font:13px var(--mono)}.links h3{color:var(--muted)}.work{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr);height:calc(100dvh - 66px)}.work .toolbar{grid-column:1/-1;margin:0;padding:10px 14px;border-bottom:1px solid var(--line)}.work aside{border-right:none;border-left:1px solid var(--line)}.work label{display:block;color:var(--muted);margin:14px 0 5px}.work input,.work select,.work textarea{width:100%}.work textarea{resize:vertical;min-height:110px}.board{position:relative;overflow:auto;background-color:#0f1418;background-image:radial-gradient(#303942 1px,transparent 1px);background-size:22px 22px}.surface{position:relative;min-width:100%;min-height:100%}.surface svg{position:absolute;inset:0;pointer-events:none}.node{position:absolute;width:216px;height:93px;background:#1a232a;border:1px solid #455560;border-left:4px solid #788b95;border-radius:7px;box-shadow:0 4px 12px #0003;cursor:grab;touch-action:none;user-select:none;padding:9px 10px}.node[data-status="1"]{border-left-color:#e4b974}.node[data-status="2"]{border-left-color:#85c1a8}.node.selected{outline:2px solid var(--accent);outline-offset:2px}.node strong{display:block;font-size:14px;line-height:18px;max-height:36px;overflow:hidden;overflow-wrap:anywhere}.node .row{justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:5px}.node .row button{padding:0 6px;font-size:16px;line-height:20px}.node .ref{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--accent)}.spacer{flex:1}.work .toolbar .muted{font-size:12px}#notice{position:fixed;bottom:15px;left:50%;transform:translateX(-50%);padding:9px 16px;border:1px solid #507785;background:#1b2d35;border-radius:6px;z-index:9}.work .node:active{cursor:grabbing}.work .toolbar button{padding:6px 10px}#linked button{overflow-wrap:anywhere;width:100%;text-align:left}#linked .row{margin:6px 0}#linked .row button:last-child{width:auto}.code-title{color:var(--accent);font:14px var(--mono)}#outline{margin:8px 0 12px}#outline button{font-size:12px;padding:6px 9px}
+@media(max-width:800px){header{padding:0 10px;gap:8px}header .muted{display:none}h1{font-size:16px}nav button{padding:8px}main{grid-template-columns:37% minmax(0,1fr)}aside{padding:10px}article{padding:15px}.work{grid-template-columns:1fr;grid-template-rows:auto 1fr 36vh}.work aside{border-top:1px solid var(--line)}.links{grid-template-columns:1fr}.search{top:-10px}}
+#empty{color:var(--muted);line-height:1.75}#editor .toolbar{padding:18px 0;border:0}
+@media(max-width:850px){.work{grid-template-columns:minmax(0,1fr) 245px}header{gap:10px;padding:0 12px}header .muted{display:none}.work .toolbar{gap:5px}.work .toolbar button{font-size:12px;padding:6px}.links{grid-template-columns:1fr}}
+#workspace{grid-template-rows:auto minmax(0,1fr)}
+#workspace .topbar{display:flex;flex-wrap:wrap;grid-column:1/-1;align-items:center;border-bottom:1px solid var(--line)}
+#workspace .topbar .toolbar{flex:1;min-width:380px;border:0}
+#codeView{flex:1;min-width:315px;grid-row:1;grid-column:1;position:relative;top:auto;align-items:center;padding:10px 14px;background:var(--bg)}
+#codeView input{max-width:390px;padding:6px 10px}
+#results{position:absolute;top:100%;left:14px;width:min(540px,95%);max-height:65vh;overflow:auto;background:var(--panel);padding:12px;border:1px solid #455560;box-shadow:0 10px 24px #0006}
+#results .leaf{margin:0;width:100%}
+#source{padding:0;background:var(--panel);color:var(--text);border:1px solid #455560;border-radius:7px;width:min(1100px,94vw);max-height:92vh}
+#source::backdrop{background:#0009}#closeSource{margin:14px 0 0 20px}#detail{padding-top:12px}
+#sourceLink button{margin-top:12px;width:100%;overflow-wrap:anywhere}
+#editor .toolbar{padding:18px 0}
+.node .row button{margin-left:5px}.node .row span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node[data-kind="Раздел"]{border-left-color:#77b1be}.node[data-kind="Файл"]{border-left-color:#bca16c}
+.node[data-kind="Механика"]{border-left-color:#a595c6}
+</style>
+</head>
+<body>
+<header><h1>Changed: Lockdown</h1><nav><button id="codeTab" class="active">Код</button><button id="planTab">План</button></nav><span class="muted" id="version"></span></header>
+<dialog id="source"><button id="closeSource">← К дереву</button><article id="detail"></article></dialog>
+<section id="workspace" class="work">
+<div class="topbar"><div id="codeView" class="search">
+<input id="query" type="search" placeholder="Поиск по коду и механикам" aria-label="Поиск">
+<button id="starFilter" title="Избранное">☆</button><button id="collapse">Свернуть</button>
+<div id="results" hidden><div id="count" class="muted small"></div><div id="tree"></div></div>
+</div>
+<div class="toolbar"><button id="root" class="primary">+ Новая ветка</button><button id="child">+ Дочерний узел</button><button id="arrange">Выровнять</button><button id="undo">Отменить</button><span class="spacer"></span><span id="saved" class="muted"></span><button id="resetCode">Сбросить дерево</button><button id="export">Экспорт</button><button id="import">Импорт</button><input id="file" type="file" accept=".json,application/json" hidden></div></div>
+<div id="board" class="board"><div id="surface" class="surface"></div></div>
+<aside id="editor">
+<div id="empty">Создайте ветку для задачи. Нажмите «+» на узле, чтобы добавить следующий шаг. Перетаскивайте карточки мышью.</div>
+<div id="form" hidden>
+<label for="title">Название</label><input id="title" maxlength="120">
+<div id="statusBox"><label for="status">Статус</label><select id="status"><option>В планах</option><option>В работе</option><option>Готово</option></select></div>
+<label for="parent">Родительская ветка</label><select id="parent"></select>
+<label for="notes">Заметки</label><textarea id="notes" placeholder="Что нужно сделать?"></textarea>
+<div id="sourceLink"></div><h3>Связанные функции</h3><div id="linked"></div>
+<button id="attach">+ Найти в коде</button>
+<div class="toolbar"><button id="remove" class="danger">Удалить узел</button></div>
+</div>
+</aside>
+</section>
+<div id="notice" role="status" hidden></div>
+<script>const data = /*DATA*/;</script>
+<script>/*APP*/</script>
+</body>
+</html>

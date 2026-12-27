@@ -1,0 +1,337 @@
+package lockdown;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import lockdown.HealthSync.GeneratorHud;
+import net.ltxprogrammer.changed.block.AbstractLargePanel;
+import net.ltxprogrammer.changed.block.Generator;
+import net.ltxprogrammer.changed.block.NineSection;
+import net.ltxprogrammer.changed.init.ChangedBlocks;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraftforge.registries.ForgeRegistries;
+
+final class GeneratorObjective {
+    static final int REQUIRED = 3;
+    private int required = REQUIRED;
+
+    void required(int count) { required = count; }
+    static final int REPAIR_TICKS = 30 * 20;
+    static final int FAILURE_PERCENT = 15;
+    private static final int FAILURE_DELAY = 80;
+    private static final BlockPos[] B01 = {
+        new BlockPos(106, 93, 42), new BlockPos(90, 84, 48), new BlockPos(173, 75, 90)
+    };
+
+    private final Map<BlockPos, Repair> repairs = new HashMap<>();
+    private final Map<UUID, Worker> workers = new HashMap<>();
+    private final Map<UUID, GeneratorHud> sent = new HashMap<>();
+    private final Map<UUID, Long> blockedUntil = new HashMap<>();
+    private int nextCheckId;
+    private int powered;
+
+    private static final class Repair {
+        final Map<UUID, Integer> work = new LinkedHashMap<>();
+        int progress;
+        int working;
+        int flash;
+    }
+
+    private static final class Worker {
+        final BlockPos center;
+        int key;
+        boolean reverse;
+        int nextCheck = delay();
+        int check;
+        int elapsed;
+        int target;
+        int feedback;
+        int feedbackTicks;
+
+        Worker(BlockPos center) {
+            this.center = center;
+        }
+
+        private static int delay() {
+            return ThreadLocalRandom.current().nextInt(80, 141);
+        }
+    }
+
+    private static final class Installation extends SavedData {
+        boolean installed;
+
+        @Override
+        public CompoundTag m_7176_(CompoundTag tag) {
+            tag.m_128379_("Installed", installed);
+            return tag;
+        }
+    }
+
+    static void installB01(ServerLevel level) {
+        Installation setup = level.m_8895_().m_164861_(tag -> {
+            Installation saved = new Installation();
+            saved.installed = tag.m_128471_("Installed");
+            return saved;
+        }, Installation::new, "lockdown_b01_generator_mounts");
+        if (setup.installed) return;
+        int installed = 0;
+        for (BlockPos center : B01) {
+            if (place(level, center)) installed++;
+        }
+        setup.installed = installed == B01.length;
+        setup.m_77762_();
+        System.getLogger("Lockdown").log(System.Logger.Level.INFO, "B-01 generators: " + installed + "/3");
+    }
+
+    private static boolean place(ServerLevel level, BlockPos center) {
+        return place(level, center, Direction.SOUTH);
+    }
+
+    static boolean place(ServerLevel level, BlockPos center, Direction facing) {
+        boolean present = valid(level, center);
+        if (present && level.m_8055_(center).m_60710_(level, center)) return true;
+        BlockState generator = ChangedBlocks.GENERATOR.get().m_49966_()
+                .m_61124_(HorizontalDirectionalBlock.f_54117_, facing).m_61124_(Generator.POWERED, false);
+        for (NineSection section : NineSection.values()) {
+            BlockPos part = NineSection.CENTER.getRelative(center, facing, section);
+            if (!present && !level.m_8055_(part).m_60795_()) return false;
+            BlockPos wall = part.m_121945_(facing.m_122424_());
+            if (!level.m_8055_(wall).m_60795_() && !level.m_8055_(wall).m_60783_(level, wall, facing)) return false;
+            BlockPos floor = part.m_7495_();
+            if (part.m_123342_() < center.m_123342_() && !level.m_8055_(floor).m_60783_(level, floor, Direction.UP)) return false;
+        }
+        BlockState backing = ForgeRegistries.BLOCKS.getValue(new ResourceLocation("minecraft", "gray_concrete")).m_49966_();
+        for (NineSection section : NineSection.values()) {
+            BlockPos part = NineSection.CENTER.getRelative(center, facing, section);
+            BlockPos wall = part.m_121945_(facing.m_122424_());
+            if (level.m_8055_(wall).m_60795_()) level.m_7731_(wall, backing, 2);
+        }
+        if (!present) {
+            for (NineSection section : NineSection.values()) {
+                BlockPos part = NineSection.CENTER.getRelative(center, facing, section);
+                level.m_7731_(part, generator.m_61124_(AbstractLargePanel.SECTION, section), 2);
+            }
+        }
+        return valid(level, center) && level.m_8055_(center).m_60710_(level, center);
+    }
+
+    static BlockPos center(ServerLevel level, BlockPos part) {
+        BlockState state = level.m_8055_(part);
+        if (!state.m_60713_(ChangedBlocks.GENERATOR.get())) return null;
+        return state.m_61143_(AbstractLargePanel.SECTION).getRelative(part,
+                state.m_61143_(HorizontalDirectionalBlock.f_54117_), NineSection.CENTER);
+    }
+
+    static boolean valid(ServerLevel level, BlockPos center) {
+        BlockState state = level.m_8055_(center);
+        if (!state.m_60713_(ChangedBlocks.GENERATOR.get())) return false;
+        Direction facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+        for (NineSection section : NineSection.values()) {
+            BlockPos part = NineSection.CENTER.getRelative(center, facing, section);
+            if (!center.equals(center(level, part))) return false;
+        }
+        return true;
+    }
+
+    private static void power(ServerLevel level, BlockPos center, boolean powered) {
+        BlockState state = level.m_8055_(center);
+        if (!state.m_60713_(ChangedBlocks.GENERATOR.get())) return;
+        Direction facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+        for (NineSection section : NineSection.values()) {
+            BlockPos part = NineSection.CENTER.getRelative(center, facing, section);
+            BlockState block = level.m_8055_(part);
+            if (center.equals(center(level, part))) level.m_7731_(part, block.m_61124_(Generator.POWERED, powered), 3);
+        }
+    }
+
+    boolean use(ServerPlayer player, ServerLevel level, BlockPos part) {
+        BlockPos center = center(level, part);
+        if (center == null) return false;
+        if (!Lockdown.canWorkObjective(player) || level != player.m_20194_().m_129783_() || player.m_20161_()) return true;
+        if (!valid(level, center)) {
+            player.m_5661_(Component.m_237113_("Генератор повреждён."), true);
+            return true;
+        }
+        if (complete() || level.m_8055_(center).m_61143_(Generator.POWERED)) return true;
+        repairs.computeIfAbsent(center, key -> new Repair());
+        workers.compute(player.m_20148_(), (id, current) ->
+                current != null && current.center.equals(center) ? current : new Worker(center));
+        return true;
+    }
+
+    void input(ServerPlayer player, int action, int check, int step) {
+        Worker worker = workers.get(player.m_20148_());
+        if (worker == null) return;
+        if (action == DeviceGame.CANCEL) {
+            interrupt(player);
+            return;
+        }
+        if (check == 0 || worker.check != check || !Lockdown.canWorkObjective(player)) return;
+        ServerLevel level = player.m_20194_().m_129783_();
+        if (player.m_9236_() != level || !near(player, worker.center)) return;
+        if (action != DeviceGame.LEFT && action != DeviceGame.RIGHT && action != DeviceGame.CONFIRM) return;
+        int result = action == worker.key ? GeneratorCheck.grade(step, worker.target, worker.elapsed, player.f_8943_) : -1;
+        finishCheck(player, worker, result);
+    }
+
+    private void finishCheck(ServerPlayer player, Worker worker, int result) {
+        ServerLevel level = player.m_20194_().m_129783_();
+        Repair repair = repairs.get(worker.center);
+        worker.check = 0;
+        worker.nextCheck = Worker.delay();
+        worker.feedback = result;
+        worker.feedbackTicks = 22;
+        if (result < 0) {
+            repair.progress = Math.max(0, repair.progress - REPAIR_TICKS * FAILURE_PERCENT / 100);
+            repair.flash = FAILURE_DELAY;
+            worker.feedbackTicks = FAILURE_DELAY;
+            blockedUntil.put(player.m_20148_(), level.m_46467_() + FAILURE_DELAY);
+            sound(level, worker.center, "entity.generic.explode", 3.0F, 1.5F);
+            Lockdown.generatorNoise(level, worker.center, true);
+        } else if (result == 2) {
+            int bonus = Math.min(REPAIR_TICKS - repair.progress, REPAIR_TICKS * 3 / 100);
+            repair.progress += bonus;
+            repair.work.merge(player.m_20148_(), bonus, Integer::sum);
+        }
+    }
+
+    void interrupt(ServerPlayer player) {
+        if (workers.remove(player.m_20148_()) != null) {
+            sent.remove(player.m_20148_());
+            HealthSync.generator(player, GeneratorHud.EMPTY);
+        }
+    }
+
+    boolean repairing(ServerPlayer player) {
+        return workers.containsKey(player.m_20148_());
+    }
+
+    void tick(ServerLevel level) {
+        var server = level.m_7654_();
+        for (Repair repair : repairs.values()) {
+            repair.working = 0;
+            if (repair.flash > 0) repair.flash--;
+        }
+        var iterator = workers.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            Worker worker = entry.getValue();
+            ServerPlayer player = server.m_6846_().m_11259_(entry.getKey());
+            if (player == null || !Lockdown.canWorkObjective(player) || player.m_9236_() != level
+                    || player.m_20161_() || !near(player, worker.center) || !valid(level, worker.center)) {
+                iterator.remove();
+                continue;
+            }
+            if (worker.feedbackTicks > 0 && --worker.feedbackTicks == 0) worker.feedback = 0;
+            if (blockedUntil.getOrDefault(entry.getKey(), 0L) > level.m_46467_()) continue;
+            if (worker.check != 0 && ++worker.elapsed >= GeneratorCheck.TICKS + GeneratorCheck.grace(player.f_8943_)) {
+                finishCheck(player, worker, -1);
+                continue;
+            }
+            if (worker.check == 0 && --worker.nextCheck <= 0) {
+                worker.check = ++nextCheckId;
+                worker.elapsed = 0;
+                var random = ThreadLocalRandom.current();
+                worker.target = random.nextInt(8, GeneratorCheck.TICKS - GeneratorCheck.GOOD_TICKS);
+                worker.key = switch (random.nextInt(3)) {
+                    case 0 -> DeviceGame.LEFT;
+                    case 1 -> DeviceGame.RIGHT;
+                    default -> DeviceGame.CONFIRM;
+                };
+                worker.reverse = random.nextBoolean();
+                sound(level, worker.center, "block.note_block.hat", 0.6F, 1.8F);
+            }
+            Repair repair = repairs.get(worker.center);
+            repair.working++;
+            if (repair.progress < REPAIR_TICKS) {
+                repair.progress++;
+                repair.work.merge(entry.getKey(), 1, Integer::sum);
+            }
+            if (repair.progress == REPAIR_TICKS) {
+                power(level, worker.center, true);
+                powered++;
+                repair.working = 0;
+                sound(level, worker.center, "block.piston.extend", 3.0F, 0.55F);
+                Lockdown.generatorStarted(player, worker.center, powered, repair.work);
+                if (complete()) break;
+            }
+        }
+        workers.values().removeIf(worker -> complete() || repairs.get(worker.center).progress == REPAIR_TICKS);
+        for (ServerPlayer player : Lockdown.online(server)) if (Lockdown.inGame(player, this)) sync(player, level);
+    }
+
+    private static void sound(ServerLevel level, BlockPos center, String id, float volume, float pitch) {
+        var sound = ForgeRegistries.SOUND_EVENTS.getValue(new ResourceLocation("minecraft", id));
+        if (sound != null) level.m_5594_(null, center, sound, SoundSource.BLOCKS, volume, pitch);
+    }
+
+    private void sync(ServerPlayer player, ServerLevel level) {
+        UUID id = player.m_20148_();
+        Worker worker = workers.get(id);
+        BlockPos center = worker == null ? null : worker.center;
+        if (center == null && player.m_9236_() == level && player.m_19907_(7, 1, false) instanceof BlockHitResult hit) {
+            center = center(level, hit.m_82425_());
+        }
+        if (center == null && player.m_9236_() == level) {
+            double nearest = 7 * 7;
+            for (BlockPos candidate : repairs.keySet()) {
+                double distance = player.m_20238_(net.minecraft.world.phys.Vec3.m_82512_(candidate));
+                if (distance < nearest) {
+                    nearest = distance;
+                    center = candidate;
+                }
+            }
+        }
+        GeneratorHud hud = GeneratorHud.EMPTY;
+        if (center != null && level.m_8055_(center).m_60713_(ChangedBlocks.GENERATOR.get())) {
+            Repair repair = repairs.get(center);
+            int progress = repair == null ? 0 : repair.progress;
+            if (level.m_8055_(center).m_61143_(Generator.POWERED)) progress = REPAIR_TICKS;
+            hud = new GeneratorHud(center, progress, repair == null ? 0 : repair.working,
+                    worker != null, worker == null ? 0 : worker.check, worker == null ? 0 : worker.target,
+                    worker == null ? 0 : worker.feedback, repair != null && repair.flash > 0,
+                    worker == null ? 0 : worker.key, worker != null && worker.reverse);
+        }
+        if (!hud.equals(sent.getOrDefault(id, GeneratorHud.EMPTY))) {
+            sent.put(id, hud);
+            HealthSync.generator(player, hud);
+        }
+    }
+
+    private static boolean near(ServerPlayer player, BlockPos center) {
+        return player.m_20238_(net.minecraft.world.phys.Vec3.m_82512_(center)) <= 16;
+    }
+
+    void reset(ServerLevel level) {
+        for (BlockPos center : repairs.keySet()) power(level, center, false);
+        for (ServerPlayer player : Lockdown.online(level.m_7654_())) {
+            if (Lockdown.inGame(player, this)) HealthSync.generator(player, GeneratorHud.EMPTY);
+        }
+        workers.clear();
+        blockedUntil.clear();
+        repairs.clear();
+        sent.clear();
+        powered = 0;
+    }
+
+    boolean complete() {
+        return powered >= required;
+    }
+
+    int activeCount() {
+        return powered;
+    }
+}

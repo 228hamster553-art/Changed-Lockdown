@@ -1,0 +1,13 @@
+/build/
+/logs/
+/vendor/*.jar
+/navigation/Lockdown.html
+/navigation/guide.md
+/navigation/methods.tsv
+/src/main/resources/assets/lockdown/sounds/lobby/*.ogg
+__pycache__/
+*.class
+*.log
+*.tmp
+.env
+.env.*
