@@ -36,7 +36,7 @@ final class B01Map {
             Path region = root.resolve("region");
             if (Files.isDirectory(region)) {
                 try (var files = Files.list(region)) {
-                    if (files.anyMatch(file -> file.toString().endsWith(".mca"))) return;
+                    if (files.anyMatch(file -> file.toString().endsWith(".mca") && file.toFile().length() > 0)) return;
                 }
             }
             if (TrainingMap.NAME.equals(settings.m_5462_())) TrainingMap.prepare(server);

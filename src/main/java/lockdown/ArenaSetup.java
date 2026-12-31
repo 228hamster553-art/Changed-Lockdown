@@ -1,10 +1,11 @@
 package lockdown;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.function.Predicate;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -20,8 +21,11 @@ final class ArenaSetup extends SavedData {
     private long[] oldMedics = new long[0];
     private long[] oldScanners = new long[0];
     private boolean training;
+    private boolean newTrainingLayout;
     private boolean standardInstalled;
+    private Point infectionSpawn;
     private static final int MAX_POINTS = 32;
+    static final int PLAYERS_PER_SPAWN = 3;
     static final double EXIT_RADIUS = 1.5;
     static final double WIDE_EXIT_RADIUS = 4;
     private final List<Point> survivors = new ArrayList<>();
@@ -35,7 +39,9 @@ final class ArenaSetup extends SavedData {
 
     private ArenaSetup(CompoundTag tag) {
         training = tag.m_128471_("Training");
+        newTrainingLayout = tag.m_128471_("NewTrainingLayout");
         standardInstalled = tag.m_128471_("StandardInstalled");
+        if (tag.m_128441_("InfectionSpawn")) infectionSpawn = Point.read(tag.m_128469_("InfectionSpawn"));
         exitsInstalled = tag.m_128471_("ExitsInstalled");
         legacyTrainingExitsChecked = tag.m_128471_("LegacyTrainingExitsChecked");
         oldMedics = tag.m_128467_("MEDIC");
@@ -74,7 +80,9 @@ final class ArenaSetup extends SavedData {
     @Override
     public CompoundTag m_7176_(CompoundTag tag) {
         tag.m_128379_("Training", training);
+        tag.m_128379_("NewTrainingLayout", newTrainingLayout);
         tag.m_128379_("StandardInstalled", standardInstalled);
+        if (infectionSpawn != null) tag.m_128365_("InfectionSpawn", infectionSpawn.write());
         tag.m_128379_("ExitsInstalled", exitsInstalled);
         tag.m_128379_("LegacyTrainingExitsChecked", legacyTrainingExitsChecked);
         if (oldMedics.length > 0) tag.m_128388_("MEDIC", oldMedics);
@@ -97,13 +105,30 @@ final class ArenaSetup extends SavedData {
         return training;
     }
 
+    boolean newTrainingLayout() {
+        return newTrainingLayout;
+    }
+
     void configureTraining(ServerLevel level) {
         training = true;
+        newTrainingLayout = true;
         var dimension = level.m_46472_().m_135782_();
         lobby = new Point(dimension, 6.5, 65, -9.5, 0, 0);
-        if (survivors.isEmpty()) survivors.add(new Point(dimension, 6.5, 65, 20.5, -90, 0));
-        if (hunters.isEmpty()) hunters.add(new Point(dimension, 52.5, 65, 20.5, 90, 0));
-        installTrainingExits(level);
+        survivors.add(new Point(dimension, 32.5, 65, 22.5, 0, 0));
+        survivors.add(new Point(dimension, 40.5, 65, 22.5, 0, 0));
+        survivors.add(new Point(dimension, 36.5, 65, 32.5, 180, 0));
+        hunters.add(new Point(dimension, 60.5, 65, 23.5, 90, 0));
+        hunters.add(new Point(dimension, 60.5, 65, 29.5, 90, 0));
+        infectionSpawn = new Point(dimension, 36.5, 65, 26.5, 0, 0);
+        placeExit(level, new Point(dimension, 36.5, 65, 3.5, 180, 0), ExitSite.Kind.GATE);
+        placeExit(level, new Point(dimension, 11.5, 65, 48.5, 180, 0), ExitSite.Kind.DECON);
+        placeExit(level, new Point(dimension, 4.5, 65, 26.5, -90, 0), ExitSite.Kind.CARGO);
+        placeExit(level, new Point(dimension, 66.5, 65, 45.5, 90, 0), ExitSite.Kind.EMERGENCY);
+        placeExit(level, new Point(dimension, 68.5, 65, 26.5, 90, 0), ExitSite.Kind.RUPTURE);
+        if (exits.size() != 5) throw new IllegalStateException("Не удалось разместить выходы полигона");
+        level.m_7731_(new BlockPos(68, 64, 26), StandardObjectives.FISSURE.get().m_49966_(), 3);
+        exitsInstalled = true;
+        standardInstalled = true;
         m_77762_();
     }
 
@@ -135,6 +160,16 @@ final class ArenaSetup extends SavedData {
         }
     }
 
+    void installInfectionTraining(ServerLevel level) {
+        if (!training || infectionSpawn != null) return;
+        infectionSpawn = TrainingMap.installInfectionRange(level);
+        if (infectionSpawn != null) m_77762_();
+    }
+
+    Point infectionSpawn() {
+        return infectionSpawn;
+    }
+
     void installStandardTraining(ServerLevel level) {
         if (!training || standardInstalled) return;
         TrainingMap.installStandardFixtures(level);
@@ -149,6 +184,7 @@ final class ArenaSetup extends SavedData {
     }
 
     BlockPos[] bounds(ServerLevel level) {
+        if (newTrainingLayout) return new BlockPos[]{new BlockPos(0, 64, 0), TrainingMap.MAX};
         if (training) return new BlockPos[]{new BlockPos(0, 64, 0), new BlockPos(58, 70, 40)};
         if (AccessControl.get(level).isB01()) return new BlockPos[]{new BlockPos(0, 60, 0), new BlockPos(220, 110, 150)};
         if (TestArena.get(level.m_7654_()).ready() && survivors.isEmpty()) {
@@ -158,6 +194,7 @@ final class ArenaSetup extends SavedData {
         survivors.forEach(p -> positions.add(p.block()));
         hunters.forEach(p -> positions.add(p.block()));
         exits.forEach(site -> positions.add(site.point().block()));
+        positions.addAll(VentNetwork.get(level).positions());
         if (positions.isEmpty()) return new BlockPos[]{BlockPos.f_121853_, BlockPos.f_121853_};
         int minX = Integer.MAX_VALUE, minY = minX, minZ = minX;
         int maxX = Integer.MIN_VALUE, maxY = maxX, maxZ = maxX;
@@ -307,19 +344,15 @@ final class ArenaSetup extends SavedData {
         return points;
     }
 
-    static Point chooseSpawn(ServerPlayer player, List<Point> points, Collection<Point> used) {
-        Predicate<Point> free = candidate -> used.stream().noneMatch(candidate::overlaps);
-        for (Point point : points) {
-            ServerLevel level = point.level(player.m_20194_());
-            if (level != null && free.test(point) && point.isSafe(player, level)) return point;
-        }
-        for (Point point : points) {
-            Point safe = point.safeFor(player, free);
-            if (safe != null) return safe;
-        }
-        for (Point point : points) {
-            Point safe = point.safeFor(player);
-            if (safe != null) return safe;
+    static Point chooseSpawn(List<Point> points, Map<Point, Integer> occupancy, Function<Point, Point> findFree) {
+        for (int count = 0; count < PLAYERS_PER_SPAWN; count++) {
+            for (Point point : points) {
+                if (occupancy.getOrDefault(point, 0) != count) continue;
+                Point safe = findFree.apply(point);
+                if (safe == null) continue;
+                occupancy.put(point, count + 1);
+                return safe;
+            }
         }
         return null;
     }

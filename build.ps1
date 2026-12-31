@@ -24,6 +24,8 @@ $dependencies = @(
     'io/netty/netty-buffer/4.1.82.Final/netty-buffer-4.1.82.Final.jar'
     'io/netty/netty-common/4.1.82.Final/netty-common-4.1.82.Final.jar'
     'net/minecraftforge/mergetool/1.1.5/mergetool-1.1.5-api.jar'
+    'org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar'
+    'org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1.jar'
     'org/joml/joml/1.10.5/joml-1.10.5.jar'
     'org/jetbrains/annotations/24.1.0/annotations-24.1.0.jar'
 ) | ForEach-Object { Join-Path $libs $_ }
@@ -70,7 +72,7 @@ $metadata = foreach ($mod in $embedded) {
 
 $manifest = Join-Path $build 'manifest.mf'
 Set-Content -LiteralPath $manifest -Encoding ascii -Value @('Manifest-Version: 1.0','MixinConfigs: lockdown.mixins.json','')
-$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.11.50-test-forge-1.20.1.jar'
+$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.15.79-test-forge-1.20.1.jar'
 & (Join-Path $JavaBin 'jar.exe') --create --file $artifact --manifest $manifest -C $classes . -C (Join-Path $PSScriptRoot 'src/main/resources') .
 if ($LASTEXITCODE) { throw 'Packaging failed.' }
 Get-Item -LiteralPath $artifact

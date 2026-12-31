@@ -16,8 +16,12 @@ final class GeneratorCheck {
 
     // Both directions use the same logical step. Only the renderer mirrors it.
     static int zone(int step, int target) {
+        return zone(step, target, false);
+    }
+
+    static int zone(int step, int target, boolean engineer) {
         int offset = step * TICKS - target * PERIMETER;
-        if (offset < 0 || offset >= GOOD_TICKS * PERIMETER) return -1;
+        if (offset < 0 || offset >= GOOD_TICKS * PERIMETER * (engineer ? 1.3 : 1)) return -1;
         return offset < PERFECT_TICKS * PERIMETER ? 2 : 1;
     }
 
@@ -26,13 +30,17 @@ final class GeneratorCheck {
     }
 
     static int grade(int step, int target, int serverTicks, int pingMillis) {
+        return grade(step, target, serverTicks, pingMillis, false);
+    }
+
+    static int grade(int step, int target, int serverTicks, int pingMillis, boolean engineer) {
         if (step < 0 || step > PERIMETER) return -1;
         // Reject positions outside the time the client could reasonably have seen.
         int travel = serverTicks * PERIMETER - step * TICKS;
         if (travel < -PERIMETER || travel > grace(pingMillis) * PERIMETER) return -1;
-        int result = zone(step, target);
+        int result = zone(step, target, engineer);
         if (result > 0) return result;
         // The colored track extends three pixels beyond its first and last center.
-        return zone(step + ZONE_WIDTH, target) > 0 || zone(step - ZONE_WIDTH, target) > 0 ? 1 : -1;
+        return zone(step + ZONE_WIDTH, target, engineer) > 0 || zone(step - ZONE_WIDTH, target, engineer) > 0 ? 1 : -1;
     }
 }

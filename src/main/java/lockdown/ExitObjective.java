@@ -8,74 +8,65 @@ import java.util.ArrayList;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundSource;
-import net.minecraftforge.registries.ForgeRegistries;
 
 final class ExitObjective {
     private final Map<UUID, List<ExitStatus>> sent = new HashMap<>();
 
-    private static final class Cables {
-        int readyAt;
-        boolean broken;
+    private static final class Lift {
+        final LiftBoard.Repair board = new LiftBoard.Repair();
+        boolean running;
+        LiftBoard.Line fault;
+
+        int arrival(int scheduled, RoundRules rules) {
+            return scheduled + (fault == LiftBoard.Line.BRAKE ? fault.delay * rules.pace() : 0);
+        }
+
     }
 
-    private final java.util.Set<ExitSite> repaired = new java.util.HashSet<>();
-
+    private final Map<ExitSite, Lift> lifts = new HashMap<>();
     private final Map<ExitSite, Integer> departures = new HashMap<>();
-    private final Map<ExitSite.Kind, Cables> cables = new EnumMap<>(ExitSite.Kind.class);
 
     void reset() {
         sent.clear();
         departures.clear();
-        repaired.clear();
-        cables.clear();
+        lifts.clear();
     }
 
     boolean use(ServerPlayer player, BlockPos clicked, RoundRules rules, int elapsed) {
         boolean hunter = Lockdown.canSabotage(player);
-        if (!Lockdown.canWorkObjective(player) && !(hunter && rules.standard())) return false;
+        if (!Lockdown.canWorkObjective(player) && !hunter) return false;
         for (ExitSite site : Lockdown.arena(player).exits(ArenaSetup.get(player.m_20194_()))) {
             if (!lift(site.kind()) || !site.point().near(player, 3.5)) continue;
             var point = site.point();
             if (!clicked.equals(BlockPos.m_274561_(point.x(), point.y(), point.z()).m_7495_())) continue;
-            if (rules.standard() && (elapsed >= rules.opensAt(site.kind()) + ExitStatus.SERVICE_WINDOW || departed(site.kind()))) {
+            var lift = lifts.computeIfAbsent(site, ignored -> new Lift());
+            if (rules.standard() && (elapsed >= lift.arrival(rules.opensAt(site.kind()), rules) + rules.serviceWindow() || departed(site.kind()))) {
                 return reply(player, "Лифт уже ушёл.");
             }
             if (departures.getOrDefault(site, 0) >= site.kind().capacity) return reply(player, "Мест больше нет.");
-            var action = cables.get(site.kind());
-            if (action != null && action.broken) return reply(player, "Лифт сломан.");
             if (!hunter) {
-                if (repaired.contains(site)) return reply(player, "Привод исправен.");
-                Lockdown.devices(player).start(player, DeviceGame.Kind.LIFT, clicked, worker -> {
-                    if (repaired.add(site)) Lockdown.objectiveCompleted(worker, RoundPoints.Task.LIFT);
-                    reply(worker, "Привод лифта восстановлен.");
+                if (lift.running && lift.fault == null) return reply(player, "Привод исправен.");
+                Lockdown.devices(player).repair(player, clicked, lift.board, worker -> {
+                    if (!lift.running) {
+                        Lockdown.objectiveCompleted(worker, RoundPoints.Task.LIFT);
+                        Lockdown.round(worker).report.player(worker.m_20148_()).activity.add("lift:" + RoundExtras.site(worker, site));
+                    }
+                    lift.running = true;
+                    lift.fault = null;
+                    reply(worker, "Проверка пройдена · лифт запущен.");
                 });
                 return true;
             }
-            if (action == null) {
-                Lockdown.devices(player).start(player, DeviceGame.Kind.CABLES, clicked, worker -> {
-                    var cut = new Cables();
-                    cut.readyAt = Lockdown.elapsed(worker) + 600;
-                    if (cables.putIfAbsent(site.kind(), cut) != null) return;
-                    Lockdown.objectiveCompleted(worker, RoundPoints.Task.CABLES);
-                    reply(worker, "Провода перерезаны · вернитесь к люку через 30 с.");
-                });
-                return true;
-            }
-            if (elapsed < action.readyAt) {
-                return reply(player, "Провода перерезаны · " + ((action.readyAt - elapsed + 19) / 20) + " с до поломки");
-            }
-            action.broken = true;
-            var sound = ForgeRegistries.SOUND_EVENTS.getValue(new ResourceLocation("minecraft", "entity.generic.explode"));
-            for (ServerPlayer listener : Lockdown.online(player.m_20194_())) {
-                if (!Lockdown.sameGame(player, listener) || !Lockdown.canWorkObjective(listener)) continue;
-                listener.m_9236_().m_5594_(null, listener.m_20183_(), sound, SoundSource.BLOCKS, 4, 0.6F);
-                reply(listener, label(site.kind(), true) + " сорвался.");
-            }
-            return reply(player, "Лифт сломан.");
+            if (lift.fault != null) return reply(player, "Повреждена линия · " + lift.fault.label);
+            Lockdown.devices(player).sabotage(player, clicked, (worker, line) -> {
+                lift.fault = line;
+                lift.board.damage(line);
+                Lockdown.objectiveCompleted(worker, RoundPoints.Task.CABLES);
+                reply(worker, line.label + " · " + line.effect(rules));
+            });
+            return true;
         }
         return false;
     }
@@ -112,11 +103,12 @@ final class ExitObjective {
                     if (objectives.hasWaterRoute()) return true;
                 }
                 case RUPTURE -> {
-                    if (objectives.canUseRupture(elapsed) && (reagent || objectives.ruptureReady(duration))) return true;
+                    if (objectives.canUseRupture(elapsed, rules) && (reagent || objectives.ruptureReady(duration, rules))) return true;
                 }
                 case CARGO, EMERGENCY -> {
-                    var action = cables.get(kind);
-                    if (elapsed < opens + ExitStatus.SERVICE_WINDOW && !departed(kind) && (action == null || !action.broken)
+                    var lift = lifts.get(site);
+                    int arrival = lift == null ? opens : lift.arrival(opens, rules);
+                    if (elapsed < arrival + rules.serviceWindow() && !departed(kind)
                             && (liftCard || objectives.hasBoxes())) return true;
                 }
             }
@@ -147,7 +139,7 @@ final class ExitObjective {
                 statuses.add(status);
                 if (canLeave && status.open() && site.contains(player)) {
                     departures.merge(site, 1, Integer::sum);
-                    Lockdown.evacuate(player, kind);
+                    Lockdown.evacuate(player, kind, RoundExtras.site(player, site));
                     evacuated = true;
                     break;
                 }
@@ -156,10 +148,10 @@ final class ExitObjective {
 
             if (fallback) {
                 boolean near = TestArena.atExit(player, Lockdown.arena(player));
-                var progress = new ExitStatus.Progress(generators, 0, 0, false, false, false, false, false, 1);
+                var progress = new ExitStatus.Progress(generators, 0, 0, false, false, false, null, false, 1);
                 var status = ExitStatus.evaluate(ExitSite.Kind.PLAIN, "Выход", rules, elapsed, duration, near, progress);
                 if (canLeave && near && status.open()) {
-                    Lockdown.evacuate(player, ExitSite.Kind.PLAIN);
+                    Lockdown.evacuate(player, ExitSite.Kind.PLAIN, "plain:training");
                     continue;
                 }
                 statuses.add(status);
@@ -176,13 +168,13 @@ final class ExitObjective {
     private ExitStatus.Progress progress(ServerPlayer player, ExitSite site, RoundRules rules, int generators,
                                          StandardObjectives objectives) {
         var kind = site.kind();
-        var action = cables.get(kind);
+        var lift = lifts.get(site);
         boolean card = rules.standard() && lift(kind)
                 ? StandardObjectives.find(player, RoundItems.LIFT_CARD.get()) >= 0
                     || player.m_21206_().m_41720_() == RoundItems.LIFT_CARD.get()
                 : hasCard(player, kind.card);
         return new ExitStatus.Progress(generators, objectives.repairedPumps(), objectives.repairedPanels(),
-                objectives.reagentPoured(), repaired.contains(site), card, action != null && action.broken,
+                objectives.reagentPoured(), lift != null && lift.running, card, lift == null ? null : lift.fault,
                 departed(kind), kind.capacity - departures.getOrDefault(site, 0));
     }
 
@@ -194,7 +186,7 @@ final class ExitObjective {
         return kind == ExitSite.Kind.CARGO || kind == ExitSite.Kind.EMERGENCY;
     }
 
-    private static String label(ExitSite.Kind kind, boolean standard) {
+    static String label(ExitSite.Kind kind, boolean standard) {
         return standard && lift(kind) ? "Служебный лифт " + (kind == ExitSite.Kind.CARGO ? 1 : 2) : kind.label;
     }
 

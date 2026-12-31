@@ -536,6 +536,13 @@ final class AccessControl extends SavedData {
                         }
                         if (setDoor(serverLevel, arena.at(door), open)) switched++;
                     }
+                    if (open && switched > 0 && card != null) {
+                        RoundExtras.event(serverPlayer, "card_door");
+                        var round = Lockdown.round(serverPlayer);
+                        var stats = round.report.player(serverPlayer.m_20148_());
+                        if (stats != null && stats.activity.contains("card:" + card.name()))
+                            RoundExtras.event(serverPlayer.m_20194_(), round, serverPlayer.m_20148_(), "zone_cards", card.name());
+                    }
                     message = switched > 0
                             ? (open ? "Открыто дверей: " : "Закрыто дверей: ") + switched + "."
                             : denied > 0 ? "Нужна карта: " + String.join(", ", allowed.stream().map(zone -> zone.label).toList()) : "Двери не переключились.";

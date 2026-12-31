@@ -19,12 +19,20 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.util.FakePlayer;
 
 public final class HealthSync {
-    private static final String VERSION = "38";
+    private static final String VERSION = "66";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("lockdown", "round_health"), () -> VERSION, VERSION::equals, VERSION::equals);
 
     static LobbyProtocol.State lobby = LobbyProtocol.State.EMPTY;
     static int openLobby;
+
+    private static Hunt.Hud clientHunt = Hunt.Hud.EMPTY;
+    static Hunt.Hud clientHunt() { return clientHunt; }
+    static void lighting(ServerPlayer player, ArenaLights.Change change) { send(player, change); }
+    public static boolean rage() { return clientHunt.rage(); }
+    static void hunt(ServerPlayer player, Hunt.Hud hud) { send(player, hud); }
+    static void traps(ServerPlayer player, TrapView view) { send(player, view); }
+    static void bloodTrail(ServerPlayer player, BloodTrail trail) { send(player, trail); }
 
     private static GeneratorHud clientGenerator = GeneratorHud.EMPTY;
     private static DeviceGame.Hud clientDevice = DeviceGame.Hud.EMPTY;
@@ -34,16 +42,36 @@ public final class HealthSync {
     private static StaminaHud clientStamina = StaminaHud.HIDDEN;
     private static HunterHud clientHunter = HunterHud.HIDDEN;
     private static CombatHud clientCombat = CombatHud.EMPTY;
+    private static MedicState.Hud clientMedic = MedicState.Hud.EMPTY;
     private static LungeMotion clientLunge = LungeMotion.STOPPED;
     private static String pointNotice = "";
     private static long pointsUntil;
     private static int moveTicks;
     private static int lastMoveTick;
+    private static final Map<UUID, UUID> DISGUISES = new HashMap<>();
     private static final Map<UUID, Integer> CAMOUFLAGE = new HashMap<>();
 
     private HealthSync() {}
 
     static void register() {
+        clientPacket(28, ProgressSync.Update.class, ProgressSync.Update::write, ProgressSync.Update::read, PlayerProgress::receive);
+        CHANNEL.registerMessage(29, ProgressSync.Reply.class, ProgressSync.Reply::write,
+                ProgressSync.Reply::read, (packet, supplier) -> {
+                    var context = supplier.get();
+                    context.enqueueWork(() -> {
+                        if (context.getSender() != null) packet.accept(context.getSender());
+                    });
+                    context.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        clientPacket(22, MelodyState.Hud.class, MelodyState.Hud::write, MelodyState.Hud::read, MelodyClient::receive);
+        clientPacket(27, TrapView.class, TrapView::write, TrapView::read, TrapRenderer::receive);
+        clientPacket(26, BloodTrail.class, BloodTrail::write, BloodTrail::read, BloodTrailRenderer::receive);
+        clientPacket(25, ArenaLights.Change.class, ArenaLights.Change::write, ArenaLights.Change::read, ArenaLightVisual::receive);
+        clientPacket(24, Hunt.Hud.class, Hunt.Hud::write, Hunt.Hud::read, hud -> clientHunt = hud);
+        clientPacket(23, MelodyState.Audio.class, MelodyState.Audio::write, MelodyState.Audio::read, MelodyAudio::receive);
+        clientPacket(21, MedicState.Hud.class, MedicState.Hud::write, MedicState.Hud::read, hud -> clientMedic = hud);
+        clientPacket(20, StimInjection.Scene.class, StimInjection.Scene::write, StimInjection.Scene::read, StimVisuals::scene);
+        clientPacket(19, RoundReport.Scene.class, RoundReport.Scene::write, RoundReport.Scene::read, RoundCinematic::show);
         clientPacket(3, LobbyProtocol.State.class, LobbyProtocol.State::write, LobbyProtocol.State::read, state -> {
             lobby = state;
             if (state.open()) openLobby++;
@@ -67,16 +95,9 @@ public final class HealthSync {
                     });
                     context.setPacketHandled(true);
                 }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
-        clientPacket(11, IntercomMenu.Options.class, IntercomMenu.Options::write, IntercomMenu.Options::read,
-                IntercomScreen::open);
-        CHANNEL.registerMessage(12, IntercomMenu.Choice.class, IntercomMenu.Choice::write, IntercomMenu.Choice::read,
-                (packet, supplier) -> {
-                    var context = supplier.get();
-                    context.enqueueWork(() -> {
-                        if (context.getSender() != null) Intercom.select(context.getSender(), packet);
-                    });
-                    context.setPacketHandled(true);
-                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        clientPacket(17, Ventilation.Menu.class, Ventilation.Menu::write, Ventilation.Menu::read, VentScreen::open);
+        clientPacket(18, Ventilation.Transition.class, (state, buffer) -> buffer.writeBoolean(state.travelling()),
+                buffer -> new Ventilation.Transition(buffer.readBoolean()), state -> VentTransition.setTravelling(state.travelling()));
         clientPacket(14, PointAward.class, (award, buffer) -> {
             buffer.m_130130_(award.amount);
             buffer.m_130070_(award.label);
@@ -85,7 +106,10 @@ public final class HealthSync {
             pointsUntil = System.nanoTime() + 4_000_000_000L;
         });
         clientPacket(15, ExitList.class, ExitList::write, ExitList::read, packet -> clientExits = packet.exits);
-        clientPacket(13, DeviceGame.Hud.class, DeviceGame.Hud::write, DeviceGame.Hud::read, hud -> clientDevice = hud);
+        clientPacket(13, DeviceGame.Hud.class, DeviceGame.Hud::write, DeviceGame.Hud::read, hud -> {
+            clientDevice = hud;
+            DeviceDisplay.update(hud);
+        });
         clientPacket(10, GeneratorHud.class, GeneratorHud::write, GeneratorHud::read, hud -> clientGenerator = hud);
         clientPacket(0, HudHealth.class, HudHealth::write, HudHealth::read, health -> clientHealth = health);
         clientPacket(7, LungeMotion.class, LungeMotion::write, LungeMotion::read, HealthSync::setClientLunge);
@@ -93,6 +117,10 @@ public final class HealthSync {
         clientPacket(5, StaminaHud.class, StaminaHud::write, StaminaHud::read, stamina -> clientStamina = stamina);
         clientPacket(8, CombatHud.class, CombatHud::write, CombatHud::read, hud -> clientCombat = hud);
         clientPacket(1, Profile.class, Profile::write, Profile::read, profile -> clientProfile = profile);
+        clientPacket(16, Disguise.class, Disguise::write, Disguise::read, disguise -> {
+            if (disguise.skin == null) DISGUISES.remove(disguise.player);
+            else DISGUISES.put(disguise.player, disguise.skin);
+        });
         clientPacket(2, Camouflage.class, Camouflage::write, Camouflage::read, camouflage -> {
             if (camouflage.level == 0) CAMOUFLAGE.remove(camouflage.player);
             else CAMOUFLAGE.put(camouflage.player, camouflage.level);
@@ -113,12 +141,47 @@ public final class HealthSync {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
     }
 
-    static void intercom(ServerPlayer player, IntercomMenu.Options options) {
-        send(player, options);
+    static void stimAnimation(ServerPlayer player, StimInjection.Animation animation, net.minecraft.world.InteractionHand hand) {
+        stimAnimation(player, animation, hand, false, false);
     }
 
-    static void chooseSpeakers(IntercomMenu.Choice choice) {
-        CHANNEL.sendToServer(choice);
+    static void stimAnimation(ServerPlayer player, StimInjection.Animation animation, net.minecraft.world.InteractionHand hand,
+                              boolean medical, boolean assisting) {
+        if (player instanceof FakePlayer) return;
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new StimInjection.Scene(player.m_20148_(), animation, hand, medical, assisting));
+    }
+
+    static void melody(ServerPlayer player, MelodyState.Hud hud) {
+        send(player, hud);
+    }
+
+    static void melodyAudio(ServerPlayer player, boolean active, MelodyState.Track track) {
+        if (player instanceof FakePlayer) return;
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new MelodyState.Audio(player.m_20148_(), active, track));
+    }
+
+    static void melodyAudio(ServerPlayer viewer, ServerPlayer player, MelodyState.Track track) {
+        send(viewer, new MelodyState.Audio(player.m_20148_(), true, track));
+    }
+
+    static void clearMelody(ServerPlayer player) {
+        send(player, MelodyState.Hud.EMPTY);
+        melodyAudio(player, false, MelodyState.Track.SPEED);
+    }
+
+    static void medic(ServerPlayer player, MedicState.Hud hud) {
+        send(player, hud);
+    }
+
+    static MedicState.Hud clientMedic() {
+        return clientMedic;
+    }
+
+    public static int medicOutline(UUID player, int normal) {
+        return player.equals(clientMedic.mostWounded()) ? 0xfffaff
+                : clientMedic.wounded().contains(player) ? 0x829eaa : normal;
     }
 
     private record PointAward(int amount, String label) {}
@@ -197,8 +260,8 @@ public final class HealthSync {
     }
 
     record GeneratorHud(net.minecraft.core.BlockPos center, int progress, int workers, boolean repairing,
-                        int check, int target, int feedback, boolean flash, int key, boolean reverse) {
-        static final GeneratorHud EMPTY = new GeneratorHud(null, 0, 0, false, 0, 0, 0, false, 0, false);
+                        int check, int target, int feedback, boolean flash, int key, boolean reverse, boolean engineer, int interference) {
+        static final GeneratorHud EMPTY = new GeneratorHud(null, 0, 0, false, 0, 0, 0, false, 0, false, false, 0);
 
         private void write(FriendlyByteBuf buffer) {
             buffer.writeBoolean(center != null);
@@ -213,30 +276,40 @@ public final class HealthSync {
             buffer.writeBoolean(flash);
             buffer.m_130130_(key);
             buffer.writeBoolean(reverse);
+            buffer.writeBoolean(engineer);
+            buffer.m_130130_(interference);
         }
 
         private static GeneratorHud read(FriendlyByteBuf buffer) {
             if (!buffer.readBoolean()) return EMPTY;
             return new GeneratorHud(buffer.m_130135_(), buffer.m_130242_(), buffer.m_130242_(),
                     buffer.readBoolean(), buffer.m_130242_(), buffer.m_130242_(), buffer.m_130242_(),
-                    buffer.readBoolean(), buffer.m_130242_(), buffer.readBoolean());
+                    buffer.readBoolean(), buffer.m_130242_(), buffer.readBoolean(), buffer.readBoolean(), buffer.m_130242_());
         }
     }
 
+    static void progress(ServerPlayer player, ProgressSync.Update update) { send(player, update); }
+
+    static void reply(ProgressSync.Reply reply) { CHANNEL.sendToServer(reply); }
+
     static void request(LobbyProtocol.Action action, int value, String message) {
         CHANNEL.sendToServer(new LobbyProtocol.Request(action, value, message));
+    }
+
+    static void scene(ServerPlayer player, RoundReport.Scene scene) {
+        send(player, scene);
     }
 
     static void lobby(ServerPlayer player, LobbyProtocol.State state) {
         send(player, state);
     }
 
-    static void send(ServerPlayer player, int current, int maximum, int shield, int maxShield, int unstable) {
-        send(player, new HudHealth(current, maximum, true, shield, maxShield, unstable));
+    static void send(ServerPlayer player, int current, int maximum, int shield, int maxShield, int unstable, int temporary) {
+        send(player, new HudHealth(current, maximum, true, shield, maxShield, unstable, temporary));
     }
 
     static void hide(ServerPlayer player) {
-        send(player, new HudHealth(0, 0, TestArena.get(player.m_20194_()).ready(), 0, 0, 0));
+        send(player, new HudHealth(0, 0, TestArena.get(player.m_20194_()).ready(), 0, 0, 0, 0));
         combat(player, CombatHud.EMPTY);
         generator(player, GeneratorHud.EMPTY);
         exits(player, List.of());
@@ -268,16 +341,23 @@ public final class HealthSync {
         return new net.minecraft.world.phys.Vec3(clientLunge.x(), vanilla.f_82480_, clientLunge.z());
     }
 
+    static void ventMenu(ServerPlayer player, Ventilation.Menu menu) { send(player, menu); }
+
+    static void ventTransition(ServerPlayer player, boolean travelling) {
+        send(player, new Ventilation.Transition(travelling));
+    }
+
     static void hunter(ServerPlayer player, HunterHud hud) {
         send(player, hud);
     }
 
-    static HunterHud clientHunter() {
+    public static HunterHud clientHunter() {
         return clientHunter;
     }
 
     public static boolean personallyHighlighted(UUID player) {
-        return clientHunter.marked().contains(player) || clientCombat.teammates().contains(player);
+        return clientHunt.marked().contains(player) || clientHunter.marked().contains(player) || clientCombat.teammates().contains(player)
+                || clientMedic.wounded().contains(player);
     }
 
     static void stamina(ServerPlayer player, StaminaHud stamina) {
@@ -300,6 +380,27 @@ public final class HealthSync {
         send(player, (Object) profile);
     }
 
+    static void disguise(ServerPlayer viewer, UUID player, UUID skin) {
+        send(viewer, new Disguise(player, skin));
+    }
+
+    public static UUID disguiseSkin(UUID player) {
+        return DISGUISES.get(player);
+    }
+
+    private record Disguise(UUID player, UUID skin) {
+        private void write(FriendlyByteBuf buffer) {
+            buffer.m_130077_(player);
+            buffer.writeBoolean(skin != null);
+            if (skin != null) buffer.m_130077_(skin);
+        }
+
+        private static Disguise read(FriendlyByteBuf buffer) {
+            UUID player = buffer.m_130259_();
+            return new Disguise(player, buffer.readBoolean() ? buffer.m_130259_() : null);
+        }
+    }
+
     static void camouflage(ServerPlayer viewer, UUID player, int level) {
         send(viewer, new Camouflage(player, level));
     }
@@ -312,30 +413,48 @@ public final class HealthSync {
         return clientProfile;
     }
 
+    public static boolean medicVeil(UUID player) {
+        int level = CAMOUFLAGE.getOrDefault(player, 0);
+        return level == 3 || level == 4;
+    }
+
     public static float opacity(UUID player) {
         return switch (CAMOUFLAGE.getOrDefault(player, 0)) {
             case 1, 2 -> 0.045F;
+            case 3, 5 -> 0.15F;
+            case 4, 6 -> 0.10F;
             default -> 1.0F;
         };
     }
 
     static void clearClient() {
+        BloodTrailRenderer.clear();
+        TrapRenderer.receive(null);
+        MelodyClient.clear();
+        MelodyAudio.clear();
+        StimVisuals.clear();
+        VentTransition.reset();
+        RoundCinematic.reset();
         clientHealth = HudHealth.HIDDEN;
         pointNotice = "";
+        clientHunt = Hunt.Hud.EMPTY;
         clientGenerator = GeneratorHud.EMPTY;
         clientDevice = DeviceGame.Hud.EMPTY;
         clientProfile = Profile.EMPTY;
         clientExits = List.of();
         CAMOUFLAGE.clear();
+        DISGUISES.clear();
         clientStamina = StaminaHud.HIDDEN;
         clientHunter = HunterHud.HIDDEN;
         clientCombat = CombatHud.EMPTY;
+        clientMedic = MedicState.Hud.EMPTY;
         setClientLunge(LungeMotion.STOPPED);
         lobby = LobbyProtocol.State.EMPTY;
+        PlayerProgress.clear();
     }
 
-    public record HudHealth(int current, int maximum, boolean noHunger, int shield, int maxShield, int unstable) {
-        private static final HudHealth HIDDEN = new HudHealth(0, 0, false, 0, 0, 0);
+    public record HudHealth(int current, int maximum, boolean noHunger, int shield, int maxShield, int unstable, int temporary) {
+        private static final HudHealth HIDDEN = new HudHealth(0, 0, false, 0, 0, 0, 0);
 
         private void write(FriendlyByteBuf buffer) {
             buffer.m_130130_(current);
@@ -344,11 +463,12 @@ public final class HealthSync {
             buffer.m_130130_(shield);
             buffer.m_130130_(maxShield);
             buffer.m_130130_(unstable);
+            buffer.m_130130_(temporary);
         }
 
         private static HudHealth read(FriendlyByteBuf buffer) {
             return new HudHealth(buffer.m_130242_(), buffer.m_130242_(), buffer.readBoolean(),
-                    buffer.m_130242_(),buffer.m_130242_(),buffer.m_130242_());
+                    buffer.m_130242_(),buffer.m_130242_(),buffer.m_130242_(),buffer.m_130242_());
         }
     }
 
@@ -426,17 +546,22 @@ public final class HealthSync {
         }
     }
 
-    record HunterHud(int grab, int strike, int scent, int passage, int closest, List<UUID> marked) {
-        static final HunterHud HIDDEN = new HunterHud(0, 0, 0, 0, -1, List.of());
+    public record HunterHud(int grab, int strike, int scent, int passage, int shard, int closest, List<UUID> marked,
+                            boolean softened, int travel, int ventCooldown) {
+        static final HunterHud HIDDEN = new HunterHud(0, 0, 0, 0, 0, -1, List.of(), false, 0, 0);
 
         private void write(FriendlyByteBuf buffer) {
             buffer.m_130130_(grab);
             buffer.m_130130_(strike);
             buffer.m_130130_(scent);
             buffer.m_130130_(passage);
+            buffer.m_130130_(shard);
             buffer.m_130130_(closest);
             buffer.m_130130_(marked.size());
             for (UUID id : marked) buffer.m_130077_(id);
+            buffer.writeBoolean(softened);
+            buffer.m_130130_(travel);
+            buffer.m_130130_(ventCooldown);
         }
 
         private static HunterHud read(FriendlyByteBuf buffer) {
@@ -444,12 +569,14 @@ public final class HealthSync {
             int strike = buffer.m_130242_();
             int scent = buffer.m_130242_();
             int passage = buffer.m_130242_();
+            int shard = buffer.m_130242_();
             int closest = buffer.m_130242_();
             int count = buffer.m_130242_();
             if (count < 0 || count > LobbyProtocol.CAPACITY) throw new IllegalArgumentException("Invalid scent targets");
             List<UUID> marked = new ArrayList<>(count);
             for (int i = 0; i < count; i++) marked.add(buffer.m_130259_());
-            return new HunterHud(grab, strike, scent, passage, closest, List.copyOf(marked));
+            return new HunterHud(grab, strike, scent, passage, shard, closest, List.copyOf(marked),
+                    buffer.readBoolean(), buffer.m_130242_(), buffer.m_130242_());
         }
     }
 

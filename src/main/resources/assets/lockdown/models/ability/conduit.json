@@ -1,1 +1,1 @@
-{"parent": "minecraft:item/generated", "textures": {"layer0": "lockdown:ability/conduit"}}
+{"parent":"minecraft:item/generated","textures":{"layer0":"lockdown:ability/conduit"}}

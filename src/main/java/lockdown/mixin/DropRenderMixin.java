@@ -2,6 +2,7 @@ package lockdown.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import lockdown.FloorLootRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.ItemEntityRenderer;
@@ -24,7 +25,7 @@ abstract class DropRenderMixin {
         var stack = item.m_32055_();
         var model = renderer.m_174264_(stack, item.m_9236_(), null, item.m_19879_());
         pose.m_85836_();
-        pose.m_85837_(0, model.m_7539_() ? 0.12 : 0.025, 0);
+        pose.m_85837_(0, model.m_7539_() && !FloorLootRenderer.liesFlat(stack) ? 0.12 : 0.025, 0);
         pose.m_252781_(Axis.f_252436_.m_252977_(Math.floorMod(item.m_20148_().hashCode(), 360)));
         pose.m_252781_(Axis.f_252529_.m_252977_(-90));
         renderer.m_269128_(stack, ItemDisplayContext.GROUND, light,

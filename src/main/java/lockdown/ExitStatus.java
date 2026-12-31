@@ -7,33 +7,40 @@ import java.util.Locale;
 record ExitStatus(String name, List<Requirement> requirements, boolean near,
                   int opensIn, int closesIn, String unavailable) {
     record Requirement(boolean done, String label) {
-        String text() { return (done ? "✓ " : "· ") + label; }
+        boolean damaged() { return label.startsWith("Повреждение · "); }
+        String text() { return (damaged() ? "! " : done ? "✓ " : "· ") + label; }
     }
 
     record Progress(int generators, int pumps, int panels, boolean poured, boolean repaired,
-                    boolean hasCard, boolean broken, boolean departed, int places) {}
+                    boolean hasCard, LiftBoard.Line fault, boolean departed, int places) {}
 
-    static final int SERVICE_WINDOW = 2 * RoundRules.MINUTE;
 
     static ExitStatus evaluate(ExitSite.Kind kind, String name, RoundRules rules, int elapsed,
                                int duration, boolean near, Progress progress) {
         int opens = rules.opensAt(kind);
         boolean lift = kind == ExitSite.Kind.CARGO || kind == ExitSite.Kind.EMERGENCY;
         boolean timedLift = lift && rules.standard();
-        int closes = timedLift ? opens + SERVICE_WINDOW : duration;
+        var fault = progress.fault();
+        if (fault == LiftBoard.Line.BRAKE) opens += fault.delay * rules.pace();
+        int closes = timedLift ? opens + rules.serviceWindow() : duration;
+        if (fault == LiftBoard.Line.DOORS) opens += fault.delay * rules.pace();
         String unavailable = "";
-        if (progress.broken()) unavailable = "Лифт сломан";
+        if (fault == LiftBoard.Line.POWER) unavailable = "Питание · вызов заблокирован";
         else if (timedLift && progress.departed()) unavailable = "Лифт уже ушёл";
         else if (timedLift && elapsed >= closes) unavailable = "Лифт уехал";
         else if (progress.places() <= 0) unavailable = "Мест нет";
         else if (opens >= duration) unavailable = "Не откроется до конца раунда";
-        else if (kind == ExitSite.Kind.RUPTURE && !progress.poured() && elapsed > 10 * RoundRules.MINUTE) {
+        else if (kind == ExitSite.Kind.RUPTURE && !progress.poured() && elapsed > rules.pouringDeadline()) {
             unavailable = "Срок заливки истёк";
         }
 
         var requirements = new ArrayList<Requirement>();
         if (lift) {
-            add(requirements, progress.repaired(), progress.repaired() ? "Привод восстановлен" : "Привод · ПКМ по полу в центре");
+            if (fault == null) {
+                add(requirements, progress.repaired(), progress.repaired() ? "Привод восстановлен" : "Привод · ПКМ по полу в центре");
+            } else {
+                add(requirements, progress.repaired() && fault != LiftBoard.Line.POWER, "Повреждение · " + fault.label);
+            }
             String card = timedLift ? "Карта служебного лифта" : "Карта · " + kind.card.label;
             add(requirements, progress.hasCard(), card);
         }
@@ -44,7 +51,7 @@ record ExitStatus(String name, List<Requirement> requirements, boolean near,
                     count(requirements, "Насосы", progress.pumps(), 2);
                     count(requirements, "Щитки", progress.panels(), 2);
                 }
-                case RUPTURE -> add(requirements, progress.poured(), progress.poured() ? "Реагент залит" : "Залить реагент до 10:00");
+                case RUPTURE -> add(requirements, progress.poured(), progress.poured() ? "Реагент залит" : "Залить реагент до " + time(seconds(rules.pouringDeadline())));
                 case CARGO, EMERGENCY -> { }
             }
         } else {

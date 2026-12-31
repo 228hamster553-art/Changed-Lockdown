@@ -10,7 +10,7 @@ final class LobbyProtocol {
 
     enum Action {
         CREATE, JOIN, LEAVE, TEAM, CLASS, RANDOM, DURATION, BAN, MODIFIER, START, CHAT, ABILITY, WATCH, EDIT, HUNTER_SKILL,
-        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE
+        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE, MODE, VENT, VENT_CONFIG, READY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SELECT, MELODY_HIT, CLASS_SKILL, DISARM, BUY_CLASS, BUY_SKIN, SELECT_SKIN, SAVE_MODE, BUY_EXTRA, EQUIP_EXTRA, PRACTICE, EXTRAS_SYNC
     }
 
     enum Team {
@@ -28,7 +28,7 @@ final class LobbyProtocol {
     }
 
     enum Modifier {
-        EXTRA_HEALTH("Выжившим +1 ХП"), FAST_ABILITIES("Быстрая перезарядка");
+        EXTRA_HEALTH("Выжившим +1 ХП"), FAST_ABILITIES("Быстрая перезарядка"), KNIVES("Ножи выжившим");
 
         final String label;
 
@@ -50,36 +50,61 @@ final class LobbyProtocol {
         }
     }
 
-    record Stats(int rounds, int survivorWins, int hunterWins, int kills, int tasks, long points) {
-        static final Stats EMPTY = new Stats(0, 0, 0, 0, 0, 0);
+    record Stats(int rounds, int survivorWins, int hunterWins, int kills, int deaths, int tasks, long points, int spent, int owned, long skins, long selected, ProfileExtras extras) {
+        static final Stats EMPTY = new Stats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ProfileExtras.EMPTY);
 
-        private void write(FriendlyByteBuf buffer) {
+        int wins() { return survivorWins + hunterWins; }
+        int losses() { return Math.max(0, rounds - wins()); }
+        int winRate() { return rounds == 0 ? 0 : (int) Math.round(100.0 * wins() / (wins() + losses())); }
+
+        long balance() { return Math.max(0, points - spent); }
+
+        boolean unlocked(Lockdown.Role role) {
+            return role.price() == 0 || (owned & role.purchaseBit()) != 0;
+        }
+
+        boolean unlocked(HunterSkins.Skin skin) { return (skins & skin.bit()) != 0; }
+        boolean selected(HunterSkins.Skin skin) { return (selected & skin.bit()) != 0 && unlocked(skin); }
+
+        void write(FriendlyByteBuf buffer) {
             buffer.m_130130_(rounds);
             buffer.m_130130_(survivorWins);
             buffer.m_130130_(hunterWins);
             buffer.m_130130_(kills);
+            buffer.m_130130_(deaths);
             buffer.m_130130_(tasks);
             buffer.writeLong(points);
+            buffer.m_130130_(spent);
+            buffer.m_130130_(owned);
+            buffer.writeLong(skins);
+            buffer.writeLong(selected);
+            buffer.m_130079_(extras.write());
         }
 
-        private static Stats read(FriendlyByteBuf buffer) {
+        static Stats read(FriendlyByteBuf buffer) {
             return new Stats(buffer.m_130242_(), buffer.m_130242_(), buffer.m_130242_(),
-                    buffer.m_130242_(), buffer.m_130242_(), buffer.readLong());
+                    buffer.m_130242_(), buffer.m_130242_(), buffer.m_130242_(), buffer.readLong(),
+                    buffer.m_130242_(), buffer.m_130242_(), buffer.readLong(), buffer.readLong(),
+                    ProfileExtras.read(buffer.m_130260_()));
         }
     }
 
-    record RoomInfo(int id, String host, int size, int capacity, boolean standard, boolean playing) {
+    record RoomInfo(int id, String host, int size, int capacity, RoundRules.Mode mode, boolean playing, boolean watchable, String theme) {
         String title() {
-            return host + " · " + size + "/" + capacity + " · " + (standard ? "Стандарт" : "Свободный");
+            return host + " · " + size + "/" + capacity + " · " + mode.label;
         }
     }
 
-    record State(boolean exists, boolean joined, boolean host, boolean random, boolean editing, boolean locked, boolean canEdit,
+    record State(boolean exists, boolean joined, boolean host, boolean random, boolean editing, boolean locked, boolean canEdit, boolean operator,
                  Lockdown.Phase phase, int seconds, int minutes, RoundRules rules, Team team, int survivorClass,
-                 int hunterClass, int bans, int modifiers, String hostName, List<String> roster,
-                 List<String> chat, List<String> generalChat, boolean canWatch, List<String> watchable, Stats stats, String notice, boolean open, List<RoomInfo> rooms) {
-        static final State EMPTY = new State(false, false, false, false, false, false, false, Lockdown.Phase.LOBBY,
-                0, 25, RoundRules.FREE, Team.ANY, -1, -1, 0, 0, "", List.of(), List.of(), List.of(), false, List.of(), Stats.EMPTY, "", false, List.of());
+                 int hunterClass, int bans, int modifiers, String hostName, List<String> roster, List<String> ready, List<String> spectators,
+                 List<String> chat, List<String> generalChat, boolean canWatch, List<String> watchable, Stats stats, String notice, boolean open, List<RoomInfo> rooms, boolean practice, java.util.Map<String, ProfileCard> cards) {
+        static final State EMPTY = new State(false, false, false, false, false, false, false, false, Lockdown.Phase.LOBBY,
+                0, 25, RoundRules.FREE, Team.ANY, -1, -1, 0, 0, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, List.of(), Stats.EMPTY, "", false, List.of(), false, java.util.Map.of());
+
+        int participants() {
+            return roster.size() - spectators.size();
+        }
 
         boolean banned(Lockdown.Role role) {
             return (bans & (1 << role.ordinal())) != 0;
@@ -97,10 +122,11 @@ final class LobbyProtocol {
             buffer.writeBoolean(editing);
             buffer.writeBoolean(locked);
             buffer.writeBoolean(canEdit);
+            buffer.writeBoolean(operator);
             buffer.m_130130_(phase.ordinal());
             buffer.m_130130_(seconds);
             buffer.m_130130_(minutes);
-            buffer.writeBoolean(rules.standard());
+            buffer.m_130130_(rules.mode().ordinal());
             buffer.m_130070_(rules.times());
             buffer.m_130130_(team.ordinal());
             buffer.m_130130_(survivorClass);
@@ -109,6 +135,8 @@ final class LobbyProtocol {
             buffer.m_130130_(modifiers);
             buffer.m_130070_(hostName);
             writeList(buffer, roster);
+            writeList(buffer, ready);
+            writeList(buffer, spectators);
             writeList(buffer, chat);
             writeList(buffer, generalChat);
             buffer.writeBoolean(canWatch);
@@ -122,21 +150,25 @@ final class LobbyProtocol {
                 buffer.m_130070_(room.host());
                 buffer.m_130130_(room.size());
                 buffer.m_130130_(room.capacity());
-                buffer.writeBoolean(room.standard());
+                buffer.m_130130_(room.mode().ordinal());
                 buffer.writeBoolean(room.playing());
+                buffer.writeBoolean(room.watchable());
+                buffer.m_130070_(room.theme());
             }
+            buffer.writeBoolean(practice);
+            buffer.m_236831_(cards, (out, name) -> out.m_130070_(name), (out, card) -> card.write(out));
         }
 
         static State read(FriendlyByteBuf buffer) {
             return new State(buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
-                    buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
+                    buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
                     Lockdown.Phase.values()[index(buffer, Lockdown.Phase.values().length)],
                     buffer.m_130242_(), buffer.m_130242_(), readRules(buffer), Team.values()[index(buffer, Team.values().length)],
                     buffer.m_130242_(), buffer.m_130242_(), buffer.m_130242_(), buffer.m_130242_(),
-                    buffer.m_130136_(32), readList(buffer, CAPACITY, 32),
+                    buffer.m_130136_(32), readList(buffer, CAPACITY, 32), readList(buffer, CAPACITY, 32), readList(buffer, CAPACITY, 32),
                     readList(buffer, CHAT_LIMIT, 220), readList(buffer, CHAT_LIMIT, 220),
                     buffer.readBoolean(), readList(buffer, CAPACITY, 32),
-                    Stats.read(buffer), buffer.m_130136_(250), buffer.readBoolean(), readRooms(buffer));
+                    Stats.read(buffer), buffer.m_130136_(250), buffer.readBoolean(), readRooms(buffer), buffer.readBoolean(), buffer.m_236847_(in -> in.m_130136_(32), ProfileCard::read));
         }
     }
 
@@ -145,15 +177,20 @@ final class LobbyProtocol {
         var rooms = new ArrayList<RoomInfo>(count);
         for (int i = 0; i < count; i++) {
             rooms.add(new RoomInfo(buffer.m_130242_(), buffer.m_130136_(32), buffer.m_130242_(),
-                    buffer.m_130242_(), buffer.readBoolean(), buffer.readBoolean()));
+                    buffer.m_130242_(), readMode(buffer), buffer.readBoolean(), buffer.readBoolean(), buffer.m_130136_(40)));
         }
         return List.copyOf(rooms);
     }
 
     private static RoundRules readRules(FriendlyByteBuf buffer) {
-        boolean standard = buffer.readBoolean();
+        var mode = readMode(buffer);
         String times = buffer.m_130136_(40);
-        return standard ? RoundRules.STANDARD : RoundRules.FREE.withTimes(times);
+        return mode.rules().withTimes(times);
+    }
+
+    private static RoundRules.Mode readMode(FriendlyByteBuf buffer) {
+        var modes = RoundRules.Mode.values();
+        return modes[index(buffer, modes.length)];
     }
 
     private static void writeList(FriendlyByteBuf buffer, List<String> lines) {

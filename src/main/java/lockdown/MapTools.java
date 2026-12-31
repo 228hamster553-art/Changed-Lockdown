@@ -48,6 +48,7 @@ final class MapTools {
         ACCESS("access", "Доступ к двери", "Карта во второй руке · ПКМ по двери"),
         MICROPHONE("microphone", "Микрофон", "ПКМ по опоре · устанавливает микрофон"),
         SPEAKER("speaker", "Громкоговоритель", "ПКМ по опоре · устанавливает громкоговоритель"),
+        VENT("vent", "Люк вентиляции", "ПКМ по люку Changed — назвать · Shift + ПКМ — убрать название"),
         INTERCOM("intercom", "Связь интеркома", "ПКМ по микрофону, затем по громкоговорителям"),
         FILL("fill", "Заполнить область", "Блок во второй руке · отметьте два угла · Shift — сброс"),
         LIGHT("light", "Освещение", "ПКМ по грани · ставит морской фонарь"),
@@ -108,6 +109,18 @@ final class MapTools {
         return isToolkit(stack) || selected(stack) != null;
     }
 
+    static void configureVent(ServerPlayer player, int index, String name) {
+        var zones = AccessZone.values();
+        name = name.strip();
+        if (!Lockdown.canEdit(player) || !Lockdown.editing(player) || !isToolkit(player.m_21205_())
+                || index < 0 || index >= zones.length || name.isEmpty() || name.length() > VentNetwork.NAME_LENGTH
+                || name.chars().anyMatch(Character::isISOControl)) return;
+        var tag = player.m_21205_().m_41784_();
+        tag.m_128359_("VentZone", zones[index].id);
+        tag.m_128359_("VentName", name);
+        select(player, Tool.VENT.ordinal());
+    }
+
     static void select(ServerPlayer player, int index) {
         var tools = Tool.values();
         ItemStack stack = player.m_21205_();
@@ -149,6 +162,7 @@ final class MapTools {
             case ACCESS -> configureAccess(player, level, clicked);
             case MICROPHONE -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_MICROPHONE.get()));
             case SPEAKER -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_SPEAKER.get()));
+            case VENT -> VentNetwork.get(level).edit(player, level, clicked);
             case INTERCOM -> Intercom.use(player, level, clicked) ? null : "Выберите микрофон или громкоговоритель.";
             case FILL -> fill(player, level, clicked.m_121945_(face));
             case LIGHT -> placeBlock(player, hit, new ItemStack(ForgeRegistries.ITEMS.getValue(new ResourceLocation("minecraft", "sea_lantern"))));

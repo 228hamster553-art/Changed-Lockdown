@@ -32,10 +32,12 @@ final class LootPuddle {
     private final SimpleContainer items = new SimpleContainer(54);
     private final List<Entity> displays = new ArrayList<>();
     private final Interaction hitbox;
+    private final java.util.UUID victim;
     private boolean open = true;
 
-    private LootPuddle(Interaction hitbox) {
+    private LootPuddle(Interaction hitbox, java.util.UUID victim) {
         this.hitbox = hitbox;
+        this.victim = victim;
     }
 
     static LootPuddle create(ServerPlayer victim, Entity killer) {
@@ -58,7 +60,7 @@ final class LootPuddle {
         hitbox.m_20049_(TAG);
         if (!level.m_7967_(hitbox)) return null;
 
-        var puddle = new LootPuddle(hitbox);
+        var puddle = new LootPuddle(hitbox, victim.m_20148_());
         String color = matchingColor(killer).m_41065_();
         puddle.addDisplay(level, color, x - 0.48, y, z - 0.16, 0.97F, 0.39F);
         puddle.addDisplay(level, color, x - 0.34, y, z - 0.42, 0.63F, 0.26F);
@@ -124,6 +126,32 @@ final class LootPuddle {
         return DyeColor.GRAY;
     }
 
+    double targetDistance(ServerPlayer player, Vec3 eye, Vec3 end) {
+        if (!open || player.m_9236_() != hitbox.m_9236_()) return Double.POSITIVE_INFINITY;
+        return hitbox.m_20191_().m_82400_(0.16).m_82371_(eye, end).map(eye::m_82557_)
+                .orElse(Double.POSITIVE_INFINITY);
+    }
+
+    java.util.UUID absorb(ServerPlayer player) {
+        for (int i = 0; i < items.m_6643_(); i++) {
+            ItemStack stack = items.m_8020_(i);
+            if (stack.m_41619_()) continue;
+            if (Lockdown.storeRoundItem(player, stack)) continue;
+            var level = (ServerLevel) player.m_9236_();
+            var drop = new net.minecraft.world.entity.item.ItemEntity(level, hitbox.m_20185_(), hitbox.m_20186_() + 0.1,
+                    hitbox.m_20189_(), stack.m_41777_());
+            drop.m_20334_(0, 0, 0);
+            drop.m_20049_("LockdownPlayerDrop");
+            if (level.m_7967_(drop)) {
+                Lockdown.trackRoundDrop(player, drop);
+                items.m_6836_(i, ItemStack.f_41583_);
+            }
+        }
+        if (!items.m_7983_()) return null;
+        remove();
+        return victim;
+    }
+
     boolean contains(net.minecraft.world.item.Item item) {
         for (int i = 0; i < items.m_6643_(); i++) {
             if (items.m_8020_(i).m_41720_() == item) return true;
@@ -136,7 +164,7 @@ final class LootPuddle {
     }
 
     void open(ServerPlayer viewer) {
-        if (open) {
+        if (open && Lockdown.canLootPuddle(viewer, this)) {
             viewer.m_5893_(new SimpleMenuProvider((id, inventory, player) -> new LootMenu(id, inventory),
                     Component.m_237113_(TITLE)));
         }
@@ -156,7 +184,8 @@ final class LootPuddle {
 
         @Override
         public boolean m_6875_(Player player) {
-            return open && player.m_9236_() == hitbox.m_9236_() && player.m_20270_(hitbox) <= 6;
+            return open && player instanceof ServerPlayer viewer && Lockdown.canLootPuddle(viewer, LootPuddle.this)
+                    && player.m_9236_() == hitbox.m_9236_() && player.m_20270_(hitbox) <= 6;
         }
 
         @Override

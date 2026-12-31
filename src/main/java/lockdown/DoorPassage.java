@@ -30,7 +30,7 @@ record DoorPassage(ServerLevel level, BlockPos door, BlockState state, Vec3 orig
         double side = origin.m_82546_(Vec3.m_82512_(door)).m_82526_(Vec3.m_82528_(axis.m_122436_()));
         if (Math.abs(side) < 0.5) return null;
         Direction direction = side > 0 ? axis.m_122424_() : axis;
-        return new DoorPassage(level, door, state, origin, direction, now + DURATION);
+        return new DoorPassage(level, door, state, origin, direction, now + DURATION * Lockdown.round(hunter).rules.pace());
     }
 
     private static boolean closed(ServerLevel level, BlockPos door, BlockState state) {

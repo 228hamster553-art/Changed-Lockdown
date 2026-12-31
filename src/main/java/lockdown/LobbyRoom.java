@@ -8,6 +8,8 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.server.MinecraftServer;
@@ -37,9 +39,43 @@ final class LobbyRoom {
 
     boolean contains(UUID id) { return members.containsKey(id); }
 
-    RoomInfo info(int id, boolean playing) {
-        return new RoomInfo(id, members.get(host).name, members.size(), rules.seats(), rules.standard(), playing);
+    RoomInfo info(MinecraftServer server, int id, boolean playing, boolean watchable) {
+        return new RoomInfo(id, members.get(host).name, participantCount(), rules.seats(), rules.mode(), playing, watchable, WorldStats.get(server).player(host).extras().selected("ROOM"));
     }
+    boolean addSpectator(ServerPlayer player) {
+        if (members.size() >= CAPACITY || !exists()) return false;
+        Choice spectator = new Choice(player.m_36316_().getName());
+        spectator.spectator = true;
+        return add(player, spectator);
+    }
+
+    private boolean add(ServerPlayer player, Choice choice) {
+        if (members.putIfAbsent(player.m_20148_(), choice) != null) return false;
+        LobbyVoice.join(player, this);
+        return true;
+    }
+
+    Set<UUID> spectators() {
+        var ids = new LinkedHashSet<UUID>();
+        members.forEach((id, member) -> { if (member.spectator) ids.add(id); });
+        return ids;
+    }
+
+    private int participantCount() {
+        return (int) members.values().stream().filter(member -> !member.spectator).count();
+    }
+
+    boolean ready(Set<UUID> participants) {
+        return participants.stream().allMatch(id -> {
+            Choice member = members.get(id);
+            return member != null && member.ready && !member.spectator;
+        });
+    }
+
+    void resetReady() {
+        members.values().forEach(member -> member.ready = false);
+    }
+
     private UUID host;
     private boolean random;
     private int minutes = 25;
@@ -47,6 +83,8 @@ final class LobbyRoom {
 
     private static final class Choice {
         final String name;
+        boolean ready;
+        boolean spectator;
         Team team = Team.ANY;
         Lockdown.Role survivor;
         Lockdown.Role hunter;
@@ -70,16 +108,26 @@ final class LobbyRoom {
         int flags = 0;
         for (var modifier : modifiers) flags |= 1 << modifier.ordinal();
         HealthSync.lobby(player, new State(exists(), choice != null, id.equals(host), random,
-                Lockdown.editing(player), Lockdown.lobbyLocked(player), Lockdown.canEdit(player), phase, Lockdown.countdown(player), minutes, rules,
-                choice == null ? Team.ANY : choice.team,
+                Lockdown.editing(player), Lockdown.lobbyLocked(player), Lockdown.canEdit(player), Lockdown.canManageLobby(player), phase, Lockdown.countdown(player), minutes, rules,
+                choice == null ? Team.ANY : Lockdown.previewTeam(player, choice.team),
                 choice == null || choice.survivor == null ? -1 : choice.survivor.ordinal(),
                 choice == null || choice.hunter == null ? -1 : choice.hunter.ordinal(),
                 bans, flags, host == null ? "" : members.get(host).name,
                 members.values().stream().map(member -> member.name).toList(),
+                members.values().stream().filter(member -> member.ready).map(member -> member.name).toList(),
+                members.values().stream().filter(member -> member.spectator).map(member -> member.name).toList(),
                 showChat ? List.copyOf(chat) : List.of(),
                 phase == Lockdown.Phase.LOBBY ? List.copyOf(generalChat) : List.of(),
                 Lockdown.canWatch(player), Lockdown.watchable(player), WorldStats.get(player.m_20194_()).player(id),
-                notice.length() > NOTICE_LIMIT ? notice.substring(0, NOTICE_LIMIT) : notice, open, Lockdown.directory(player.m_20194_())));
+                notice.length() > NOTICE_LIMIT ? notice.substring(0, NOTICE_LIMIT) : notice, open, Lockdown.directory(player.m_20194_()),
+                Lockdown.round(player).practice, cards(player.m_20194_())));
+    }
+
+    private Map<String, ProfileCard> cards(MinecraftServer server) {
+        var stats = WorldStats.get(server);
+        var cards = new LinkedHashMap<String, ProfileCard>();
+        members.forEach((id, member) -> cards.put(member.name, ProfileCard.of(stats.player(id).extras())));
+        return cards;
     }
 
     void sync(MinecraftServer server, boolean openForMembers) {
@@ -98,6 +146,7 @@ final class LobbyRoom {
     void remove(ServerPlayer player) {
         UUID id = player.m_20148_();
         if (members.remove(id) == null) return;
+        LobbyVoice.leave(player, this);
         if (id.equals(host)) host = members.keySet().stream().findFirst().orElse(null);
         if (!exists()) {
             banned.clear();
@@ -115,8 +164,77 @@ final class LobbyRoom {
         UUID id = player.m_20148_();
         Action action = request.action();
         int value = request.value();
+        if (action == Action.BUY_EXTRA || action == Action.EQUIP_EXTRA || action == Action.EXTRAS_SYNC) {
+            if (Lockdown.phase(player) != Lockdown.Phase.LOBBY) return;
+            var store = WorldStats.get(server);
+            if (action == Action.EXTRAS_SYNC) {
+                store.operations(id);
+                send(player, false, "");
+                return;
+            }
+            if (!store.ready(id)) {
+                send(player, false, "Дождитесь загрузки профиля.");
+                return;
+            }
+            if (action == Action.BUY_EXTRA) {
+                var item = ExtrasCatalog.find(request.message());
+                if (item == null) return;
+                send(player, false, store.buyExtra(id, item.id()) ? "Куплено · " + item.name() : "Покупка пока недоступна.");
+                return;
+            }
+            String[] parts = request.message().split(" ", 2);
+            String key = parts[0];
+            String code = parts.length == 1 ? "" : parts[1];
+            var item = ExtrasCatalog.find(code);
+            if (item != null) {
+                if (!store.player(id).extras().owns(code)) return;
+                if (item.type() == ExtrasCatalog.Type.TROPHY) {
+                    if (!key.equals("TITLE") && !key.equals("EMBLEM")) return;
+                } else {
+                    if (!key.equals(item.slot())) return;
+                }
+            } else if (!code.isEmpty() || !(key.matches("FRAME|EMBLEM|SEAL|BACKGROUND|ROOM|TITLE|DEATH|WIN")
+                    || java.util.Arrays.stream(Lockdown.Role.values()).anyMatch(role -> key.equals("POSE:" + role.id())))) return;
+            if (key.equals("ROOM") && exists() && !id.equals(host)) return;
+            if (store.equipExtra(id, request.message())) sync(server, false);
+            return;
+        }
+        if (action == Action.BUY_SKIN || action == Action.SELECT_SKIN) {
+            if (Lockdown.phase(player) != Lockdown.Phase.LOBBY) return;
+            var stats = WorldStats.get(server);
+            if (!stats.ready(id)) return;
+            var skin = HunterSkins.byId(value);
+            if (action == Action.BUY_SKIN) {
+                if (skin == null || stats.player(id).unlocked(skin)) return;
+                send(player, false, stats.buySkin(id, skin) ? "Открыт скин · " + skin.label() : "Недостаточно очков адаптации.");
+            } else {
+                if (skin == null) {
+                    if (value >= 0 || value < -Lockdown.Role.values().length || !Lockdown.Role.values()[-value - 1].hunter) return;
+                } else if (!stats.player(id).unlocked(skin)) return;
+                stats.select(id, value);
+                send(player, false, skin == null ? "Выбрана базовая форма" : "Выбран скин · " + skin.label());
+            }
+            return;
+        }
+        if (action == Action.BUY_CLASS) {
+            if (Lockdown.phase(player) != Lockdown.Phase.LOBBY || value < 0 || value >= Lockdown.Role.values().length) return;
+            var role = Lockdown.Role.values()[value];
+            var stats = WorldStats.get(server);
+            if (stats.player(id).unlocked(role)) send(player, false, "Класс уже доступен.");
+            else if (stats.buy(id, role)) send(player, false, "Открыт класс · " + role.label);
+            else send(player, false, "Недостаточно очков адаптации.");
+            return;
+        }
         if (action == Action.EDIT) {
             Lockdown.editorRequest(player, value);
+            return;
+        }
+        if (action == Action.VENT) {
+            Lockdown.ventAction(player, value);
+            return;
+        }
+        if (action == Action.VENT_CONFIG) {
+            MapTools.configureVent(player, value, request.message());
             return;
         }
         if (action == Action.MAP_TOOL) {
@@ -136,6 +254,30 @@ final class LobbyRoom {
             Lockdown.toggleCrawl(player);
             return;
         }
+        if (action == Action.MEDIC_SYRINGE) {
+            Lockdown.toggleMedicSyringe(player);
+            return;
+        }
+        if (action == Action.MEDIC_VEIL) {
+            Lockdown.activateMedicVeil(player);
+            return;
+        }
+        if (action == Action.MELODY_SELECT) {
+            Lockdown.selectMelody(player, value, request.message());
+            return;
+        }
+        if (action == Action.MELODY_HIT) {
+            Lockdown.melodyHit(player, value, request.message());
+            return;
+        }
+        if (action == Action.CLASS_SKILL) {
+            Lockdown.useClassSkill(player, value);
+            return;
+        }
+        if (action == Action.DISARM) {
+            Lockdown.round(player).hunt.disarm(player, Lockdown.round(player), value == 1);
+            return;
+        }
         if (action == Action.ABILITY) {
             Lockdown.ability(player.m_20203_());
             return;
@@ -153,8 +295,15 @@ final class LobbyRoom {
             if (value == 0 || value == 1) message(player, request.message(), value == 1);
             return;
         }
-        if (Lockdown.phase(player) != Lockdown.Phase.LOBBY) return;
         Choice choice = members.get(id);
+        var phase = Lockdown.phase(player);
+        if (action == Action.READY && phase == Lockdown.Phase.COUNTDOWN && value == 0
+                && choice != null && choice.ready && !choice.spectator) {
+            choice.ready = false;
+            Lockdown.cancelCountdown(player);
+            return;
+        }
+        if (phase != Lockdown.Phase.LOBBY) return;
         if (action == Action.CREATE || action == Action.JOIN) {
             if (choice != null) return;
             if (action == Action.CREATE && exists()) {
@@ -165,18 +314,23 @@ final class LobbyRoom {
                 send(player, false, "Это лобби уже закрыто.");
                 return;
             }
-            if (members.size() >= rules.seats()) {
+            if (members.size() >= CAPACITY || participantCount() >= rules.seats()) {
                 send(player, false, "Лобби заполнено.");
                 return;
             }
-            boolean standard = request.message().equals("standard");
-            int initialMinutes = standard ? 25 : value;
+            var requestedRules = switch (request.message()) {
+                case "standard" -> RoundRules.STANDARD;
+                case "plus" -> RoundRules.PLUS;
+                case "infection" -> RoundRules.INFECTION;
+                default -> RoundRules.FREE;
+            };
+            int initialMinutes = requestedRules.standard() ? requestedRules.minutes() : value;
             if (action == Action.CREATE && (initialMinutes < 1 || initialMinutes > 60)) {
                 send(player, false, "Укажите длительность от 1 до 60 минут.");
                 return;
             }
-            if (action == Action.CREATE) rules = standard ? RoundRules.STANDARD : RoundRules.FREE;
-            members.put(id, new Choice(player.m_36316_().getName()));
+            if (action == Action.CREATE) rules = requestedRules;
+            add(player, new Choice(player.m_36316_().getName()));
             if (action == Action.CREATE) {
                 host = id;
                 minutes = initialMinutes;
@@ -189,26 +343,55 @@ final class LobbyRoom {
             remove(player);
             return;
         }
-        if (action == Action.TEAM && !random && value >= 0 && value < Team.values().length) {
+        if (action == Action.READY) {
+            if (choice.spectator && value == 1) {
+                if (participantCount() >= rules.seats()) {
+                    send(player, false, "Места участников заняты.");
+                    return;
+                }
+                choice.spectator = false;
+            }
+            choice.ready = value == 1;
+        } else if (action == Action.TEAM && !random && value >= 0 && value < Team.values().length) {
             var team = Team.values()[value];
             if (rules.standard() && team == Team.HUNTER && choice.team != team
-                    && members.values().stream().filter(member -> member.team == Team.HUNTER).count() >= 2) {
-                send(player, false, "В стандарте максимум два охотника.");
+                    && members.values().stream().filter(member -> !member.spectator && member.team == Team.HUNTER).count() >= 2) {
+                send(player, false, "В этом режиме максимум два охотника.");
                 return;
             }
             choice.team = team;
         } else if (action == Action.CLASS && value >= 0 && value < Lockdown.Role.values().length) {
             var role = Lockdown.Role.values()[value];
-            if (banned.contains(role)) return;
+            if (!rules.allows(role) || banned.contains(role) || !WorldStats.get(server).player(id).unlocked(role)) return;
             if (role.hunter) choice.hunter = choice.hunter == role ? null : role;
             else choice.survivor = choice.survivor == role ? null : role;
         } else if (action == Action.START) {
-            if (!id.equals(host) && !Lockdown.canEdit(player)) return;
+            if (!id.equals(host) && !Lockdown.canManageLobby(player)) return;
             String error = start(player);
             if (error != null) send(player, false, error);
             return;
-        } else if (!id.equals(host) && !Lockdown.canEdit(player)) {
+        } else if (!id.equals(host) && !Lockdown.canManageLobby(player)) {
             return;
+        } else if (action == Action.MODE && value >= 0 && value < RoundRules.Mode.values().length) {
+            var next = RoundRules.Mode.values()[value].rules();
+            if (next.mode() == rules.mode()) return;
+            if (participantCount() > next.seats()) {
+                send(player, false, "В этом режиме максимум шесть игроков.");
+                return;
+            }
+            if (next.standard() && !random && members.values().stream().filter(member -> !member.spectator && member.team == Team.HUNTER).count() > 2) {
+                send(player, false, "Сначала оставьте не больше двух охотников.");
+                return;
+            }
+            rules = next;
+            if (rules.standard()) {
+                minutes = rules.minutes();
+                banned.clear();
+                modifiers.clear();
+            }
+            for (var member : members.values()) {
+                if (member.hunter != null && !rules.allows(member.hunter)) member.hunter = null;
+            }
         } else if (action == Action.RANDOM) {
             random = value == 1;
         } else if (action == Action.DURATION && !rules.standard() && value >= 1 && value <= 60) {
@@ -222,6 +405,7 @@ final class LobbyRoom {
             }
         } else if (action == Action.BAN && !rules.standard() && value >= 0 && value < Lockdown.Role.values().length) {
             var role = Lockdown.Role.values()[value];
+            if (!rules.allows(role)) return;
             if (!banned.remove(role)) {
                 if (available(role.hunter).size() == 1) {
                     send(player, false, "В каждой команде должен остаться хотя бы один доступный класс.");
@@ -239,36 +423,56 @@ final class LobbyRoom {
         } else {
             return;
         }
-        if (action == Action.TEAM || action == Action.CLASS) send(player, false, "");
+        if (action == Action.TEAM || action == Action.CLASS) {
+            if (choice.ready) {
+                choice.ready = false;
+                sync(server, false);
+            } else send(player, false, "");
+        }
         else sync(server, false);
     }
 
     private List<Lockdown.Role> available(boolean hunter) {
         List<Lockdown.Role> roles = new ArrayList<>();
         for (var role : Lockdown.Role.values()) {
-            if (role.hunter == hunter && !banned.contains(role)) roles.add(role);
+            if (role.hunter == hunter && rules.allows(role) && !banned.contains(role)) roles.add(role);
         }
         return roles;
     }
 
     private String start(ServerPlayer player) {
-        if (members.size() < 2) return "Для старта нужны хотя бы два игрока.";
+        int count = participantCount();
+        if (count < 2) return "Для старта нужны хотя бы два игрока.";
+        if (count > rules.seats()) return "В этом режиме максимум " + rules.seats() + " игроков.";
+        if (members.values().stream().anyMatch(member -> !member.spectator && !member.ready))
+            return "Дождитесь готовности всех участников.";
         List<UUID> hunters = new ArrayList<>();
         List<UUID> survivors = new ArrayList<>();
         List<UUID> unassigned = new ArrayList<>();
-        members.forEach((id, member) -> {
+        var stats = WorldStats.get(player.m_20194_());
+        var choices = new LinkedHashMap<UUID, List<Lockdown.Role>>();
+        for (var entry : members.entrySet()) {
+            UUID id = entry.getKey();
+            Choice member = entry.getValue();
+            if (member.spectator) continue;
+            if (!stats.ready(id)) return "Дождитесь загрузки профиля · " + member.name;
             Team team = random ? Team.ANY : member.team;
+            var eligible = available(stats.player(id), team);
+            if (eligible.isEmpty()) return "Нет доступных классов у " + member.name + ". Проверьте запреты и выбор роли.";
+            choices.put(id, eligible);
+            if (eligible.stream().allMatch(role -> role.hunter)) team = Team.HUNTER;
+            else if (eligible.stream().noneMatch(role -> role.hunter)) team = Team.SURVIVOR;
             switch (team) {
                 case HUNTER -> hunters.add(id);
                 case SURVIVOR -> survivors.add(id);
                 case ANY -> unassigned.add(id);
             }
-        });
+        }
         Collections.shuffle(unassigned);
-        int targetHunters = Math.max(1, members.size() / 3);
-        if (rules.standard() && hunters.size() > 2) return "В стандарте максимум два охотника.";
+        int targetHunters = Math.max(1, count / 3);
+        if (rules.standard() && hunters.size() > 2) return "В этом режиме максимум два охотника.";
         for (UUID id : unassigned) {
-            if (hunters.size() < targetHunters && !(survivors.isEmpty() && hunters.size() == members.size() - 1)) {
+            if (hunters.size() < targetHunters && !(survivors.isEmpty() && hunters.size() == count - 1)) {
                 hunters.add(id);
             } else {
                 survivors.add(id);
@@ -276,14 +480,21 @@ final class LobbyRoom {
         }
         if (hunters.isEmpty() || survivors.isEmpty()) return "Выберите хотя бы одного игрока в каждую команду.";
         Map<UUID, Lockdown.Role> assignments = new LinkedHashMap<>();
-        assign(assignments, hunters, true);
-        assign(assignments, survivors, false);
+        assign(assignments, hunters, true, choices);
+        assign(assignments, survivors, false, choices);
         return Lockdown.startLobby(player, assignments, EnumSet.copyOf(modifiers), minutes, rules);
     }
 
-    private void assign(Map<UUID, Lockdown.Role> assignments, List<UUID> players, boolean hunter) {
-        var available = available(hunter);
+    private List<Lockdown.Role> available(Stats stats, Team team) {
+        return java.util.Arrays.stream(Lockdown.Role.values())
+                .filter(role -> team.accepts(role) && rules.allows(role) && !banned.contains(role) && stats.unlocked(role))
+                .toList();
+    }
+
+    private void assign(Map<UUID, Lockdown.Role> assignments, List<UUID> players, boolean hunter,
+                        Map<UUID, List<Lockdown.Role>> choices) {
         for (UUID id : players) {
+            var available = choices.get(id).stream().filter(role -> role.hunter == hunter).toList();
             Choice choice = members.get(id);
             Lockdown.Role preferred = hunter ? choice.hunter : choice.survivor;
             assignments.put(id, available.contains(preferred) ? preferred

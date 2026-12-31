@@ -1,6 +1,5 @@
 package lockdown;
 
-import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -81,12 +80,19 @@ import java.util.regex.Pattern;
 public final class Lockdown {
     enum Role {
 
-        LAB_ASSISTANT("Лаборант", false, "4 ХП. Медгель и стимуляторы действуют дольше, чаще попадаются карты. Активный стимулятор: 40 с, затем интоксикация."),
+        LAB_ASSISTANT("Лаборант", false, "4 ХП. Стимуляторы действуют дольше, чаще попадаются карты. Активный стимулятор: 40 с, затем интоксикация."),
         GUARD("Охранник", false, "5 ХП и 1 защита, окно 3,5 с, устойчивость к падению. Дубинка на 50 с и подсветка союзников."),
-        STALKER("Сталкер", true, "Почти невидим на 6 секунд. Та же маскировка включается после 5 секунд приседа."),
-        RUNNER("Бегун", true, "Ускорение"),
-        CONDUIT("Проводник", true, "Обнаружение ближайших выживших"),
-        BRUTE("Громила", true, "На 7 секунд убирает отбрасывание от ударов");
+        CONDUIT("Проводник", true, "Подключает генератор и видит тех, кто его чинит."),
+        MIMIC("Мимик", true, "4 ХП. Поглощает лужи, копирует внешность и снимает 2 ХП ударом."),
+        MEDIC("Медик", false, "2 ХП и 1 защита. Видит раненых союзников, лечит шприцем и скрывается в белой пелене."),
+        MELODY("Мелоди", false, "2 ХП и 1 защита. Видит преследователей. Бумбокс усиливает треки за попадания в ритм."),
+        CURSED("Проклятый", false, "2 ХП и 1 нестабильное. Последний выживший получает третье ХП и один шанс пережить смертельный удар."),
+        ENGINEER("Инженер", false, "Точная настройка · ремонт +25%, зона +30%. Видит ловушки в 8 м. Удерживайте ПКМ 2 с для обезвреживания."),
+        GHOST("Призрак", true, "В темноте скрыт и видит движущихся выживших. Тихий удар · 4 с."),
+        TRAPPER("Трапер", true, "До трёх ловушек. Срабатывание приносит кровь. Рывок доступен 4 с."),
+        LUMINAR("Луминар", true, "Снаряд оставляет след. Пересеките его для повторного рывка."),
+        HOPPER("Скачок", true, "Прыгайте в такт. Три ускорения удлиняют выпад."),
+        POSSESSED("Одержимый", true, "Кровавый след · погоня даёт заряды. Нет обоняния.");
 
         final String label;
         final boolean hunter;
@@ -98,16 +104,69 @@ public final class Lockdown {
             this.ability = ability;
         }
 
+        int price() {
+            return switch (this) {
+                case LAB_ASSISTANT, HOPPER, MIMIC -> 0;
+                case CURSED -> 500;
+                case GUARD, TRAPPER -> 750;
+                case MEDIC, LUMINAR -> 1000;
+                case MELODY, CONDUIT -> 1250;
+                case ENGINEER, GHOST, POSSESSED -> 1500;
+            };
+        }
+
+        // Saved world purchases use the original bit positions, independent of the network enum.
+        int purchaseBit() {
+            return switch (this) {
+                case GUARD -> 1 << 1;
+                case CONDUIT -> 1 << 4;
+                case MEDIC -> 1 << 7;
+                case MELODY -> 1 << 8;
+                case CURSED -> 1 << 9;
+                case ENGINEER -> 1 << 10;
+                case GHOST -> 1 << 11;
+                case TRAPPER -> 1 << 12;
+                case LUMINAR -> 1 << 13;
+                case POSSESSED -> 1 << 15;
+                case LAB_ASSISTANT, MIMIC, HOPPER -> 0;
+            };
+        }
+
+        boolean canUseSurvivorItems() {
+            return !hunter || this == MIMIC;
+        }
+
         int maxHealth() {
-            return hunter ? 8 : this == GUARD ? 5 : 4;
+            return switch (this) {
+                case MEDIC, MELODY -> 2;
+                case CURSED -> 3;
+                case GUARD -> 5;
+                case GHOST, LUMINAR, HOPPER -> 6;
+                case ENGINEER, MIMIC, LAB_ASSISTANT -> 4;
+                default -> 8;
+            };
+        }
+
+        boolean specialist() {
+            return switch (this) {
+                case ENGINEER, GHOST, TRAPPER, LUMINAR, HOPPER, CONDUIT, POSSESSED -> true;
+                default -> false;
+            };
+        }
+
+        int protection() {
+            return this == ENGINEER ? 2 : this == MEDIC || this == MELODY || this == GUARD ? 1 : 0;
         }
 
         String defaultForm() {
             var form = switch (this) {
-                case STALKER -> ChangedTransfurVariants.LATEX_SNOW_LEOPARD_MALE.getId();
-                case RUNNER -> ChangedTransfurVariants.DARK_LATEX_WOLF_MALE.getId();
-                case CONDUIT -> ChangedTransfurVariants.LATEX_CROCODILE.getId();
-                case BRUTE -> ChangedTransfurVariants.WHITE_LATEX_KNIGHT.getId();
+                case CONDUIT -> new ResourceLocation("changed:form_latex_shark");
+                case MIMIC -> ChangedTransfurVariants.LATEX_HUMAN.getId();
+                case GHOST -> new ResourceLocation("changed:form_latex_snow_leopard/male");
+                case TRAPPER -> new ResourceLocation("changed:form_latex_stiger");
+                case LUMINAR -> new ResourceLocation("changed_addon:form_luminara_crystal_being/male");
+                case HOPPER -> new ResourceLocation("changed_addon:form_himalayan_crystal_gas_cat/male");
+                case POSSESSED -> new ResourceLocation("changed_addon:form_void_fox");
                 default -> throw new IllegalStateException("Only hunters have a default Changed form");
             };
             return form.toString();
@@ -118,21 +177,22 @@ public final class Lockdown {
             return switch (this) {
                 case LAB_ASSISTANT -> "Мобилизирующий стимулятор";
                 case GUARD -> "Дубинка";
-                case STALKER -> "Скрытность";
-                case RUNNER -> "Рывок";
-                case CONDUIT -> "Отметка цели";
-                case BRUTE -> "Стойкость";
+                case MEDIC -> "Медицинский стимулятор";
+                case MELODY -> "Пение";
+                case CURSED -> "Последний свидетель";
+                case ENGINEER, GHOST, TRAPPER, LUMINAR, HOPPER, CONDUIT, POSSESSED -> ClassSkills.forRole(this).get(0).name();
+                case MIMIC -> "Поглощение";
             };
         }
 
         String icon() {
-            return id();
+            return this == MIMIC ? "hunter_grab" : id();
         }
     }
     public static final int HOTBAR_SLOTS = 5;
     private static final int START_DELAY = 3 * 20;
     enum Phase { LOBBY, COUNTDOWN, RUNNING, FINAL, WRAP_UP }
-    private static final Pattern FORM=Pattern.compile("changed:[a-z0-9_./-]+");
+    private static final Pattern FORM=Pattern.compile("changed(?:_addon)?:[a-z0-9_./-]+");
     private static final Map<MinecraftServer, Games> GAMES = new WeakHashMap<>();
 
     private static final class Games {
@@ -164,7 +224,7 @@ public final class Lockdown {
         return GAMES.computeIfAbsent(server, ignored -> new Games());
     }
 
-    private static Round round(ServerPlayer player) {
+    static Round round(ServerPlayer player) {
         return games(player.m_20194_()).of(player.m_20148_());
     }
 
@@ -176,7 +236,7 @@ public final class Lockdown {
     static List<LobbyProtocol.RoomInfo> directory(MinecraftServer server) {
         var list = new ArrayList<LobbyProtocol.RoomInfo>();
         games(server).rooms.forEach((id, round) -> {
-            if (round.room.exists()) list.add(round.room.info(id, round.phase != Phase.LOBBY));
+            if (round.room.exists()) list.add(round.room.info(server, id, round.phase != Phase.LOBBY, inCombat(round)));
         });
         return list;
     }
@@ -212,6 +272,8 @@ public final class Lockdown {
         var modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ClassAbility.register(modBus);
         HunterAbility.register(modBus);
+        MinecraftForge.EVENT_BUS.addListener(VentNetwork::removeLegacyBlock);
+        MinecraftForge.EVENT_BUS.addListener(RoundItems::removeLegacyItem);
         RoundItems.register(modBus);
         AccessControl.register(modBus);
         ExitSite.register(modBus);
@@ -244,17 +306,24 @@ public final class Lockdown {
     }
     private static int reply(CommandSourceStack src,String s,boolean ok){if(ok)src.m_288197_(() -> text("[LOCKDOWN] "+s),false);else src.m_81352_(text("[LOCKDOWN] "+s));return ok?1:0;}
     static List<ServerPlayer> online(MinecraftServer s){return s.m_6846_().m_11314_();}
-    static ServerPlayer find(MinecraftServer s,UUID id){for(ServerPlayer p:online(s))if(p.m_20148_().equals(id))return p;return null;}
+    static ServerPlayer find(MinecraftServer s, UUID id) {
+        for (ServerPlayer p : online(s)) if (p.m_20148_().equals(id)) return p;
+        var target = games(s).of(id).practiceTarget;
+        return target != null && target.m_20148_().equals(id) ? target : null;
+    }
     private static void broadcast(MinecraftServer s,Round r,String message){for(ServerPlayer p:online(s))if(r.roles.containsKey(p.m_20148_()))tell(p,message);}
     private static boolean admin(CommandSourceStack s){return s.m_6761_(2);}
     private static LiteralArgumentBuilder<CommandSourceStack> literal(String s){return LiteralArgumentBuilder.literal(s);}
-    private static final class Round {
+    static final class Round {
+        final Hunt hunt = new Hunt();
         Phase phase=Phase.LOBBY;
         int ticks, duration=25*60*20;
         int spawnWait;
         String startError;
         final Map<UUID, ArenaSetup.Point> spawnPoints = new HashMap<>();
         RoundRules rules = RoundRules.FREE;
+        boolean practice;
+        ServerPlayer practiceTarget;
         final DeviceGame devices = new DeviceGame();
         final StandardObjectives objectives = new StandardObjectives();
         final Set<ItemEntity> looseDrops = new HashSet<>();
@@ -265,12 +334,17 @@ public final class Lockdown {
         Round(LobbyRoom room) { this.room = room; }
         final Map<UUID, EditorSession> editors = new HashMap<>();
         final EnumSet<LobbyProtocol.Modifier> modifiers = EnumSet.noneOf(LobbyProtocol.Modifier.class);
+
+        boolean knives() {
+            return rules.infection() || rules.mode() == RoundRules.Mode.FREE && modifiers.contains(LobbyProtocol.Modifier.KNIVES);
+        }
         final EnumMap<Role,String> forms=new EnumMap<>(Role.class);
         final Map<UUID,String> resolved=new HashMap<>();
         final Set<UUID> transformed=new HashSet<>(), eliminated=new HashSet<>(), escaped=new HashSet<>();
         final Set<UUID> abandoned = new HashSet<>();
-        final Map<UUID, Integer> kills = new HashMap<>();
-        final Map<UUID, Integer> tasks = new HashMap<>();
+        RoundReport report = new RoundReport();
+        final Set<UUID> spectators = new HashSet<>();
+        final Map<UUID, UUID> watching = new HashMap<>();
         final GeneratorObjective generators = new GeneratorObjective();
         final ExitObjective exits = new ExitObjective();
         final Map<UUID,Integer> cooldown=new HashMap<>();
@@ -281,21 +355,27 @@ public final class Lockdown {
         boolean checkWinAfterDeath;
         final Set<UUID> approvedTransformations = new HashSet<>();
         final Map<Integer, LootPuddle> puddles = new HashMap<>();
+        final Set<Entity> shards = new HashSet<>();
         final Set<UUID> pendingReset=new HashSet<>();
         final Map<UUID,GameType> previousModes=new HashMap<>(), pendingModes=new HashMap<>();
 
     }
-    private static final class Vitals {
+    static final class Vitals {
+        final Ventilation vent = new Ventilation();
         final int maximum;
         final Stamina stamina;
-        final Adrenaline adrenaline = new Adrenaline();
+        final Adrenaline adrenaline;
+        final int pace;
         final CombatState combat;
+        final Hunt.State hunt;
         final Set<GlobalPos> searchedCrates = new HashSet<>();
         final Set<UUID> searchedDrops = new HashSet<>();
         GlobalPos openingCrate;
         long openingCrateAt;
         final EnumMap<HunterAbility.Skill, Long> hunterCooldowns = new EnumMap<>(HunterAbility.Skill.class);
         long scentUntil;
+        UUID absorbedSkin;
+        UUID disguise;
         long hunterReadyAt;
         ArenaSetup.Point lastSafe;
         UUID pendingGrab;
@@ -304,22 +384,29 @@ public final class Lockdown {
         int current;
         long nextHeal;
         long nextEnvironmentalHit;
-        long braceUntil;
-        long fadeUntil;
-        int crouchTicks;
         int camouflage;
         ServerPlayer grabbedPlayer;
-        int grabTicks;
+        int grabTicks, grabDamage;
+        boolean inVent;
+        long leftVent;
 
-        Vitals(int maximum, Role role) {
+        Vitals(int maximum, Role role, int pace) {
+            this.pace = pace;
+            adrenaline = new Adrenaline(pace);
+            hunt = new Hunt.State(pace);
             this.maximum = maximum;
             this.current = maximum;
-            stamina = new Stamina(role.hunter, role != Role.GUARD);
-            combat = new CombatState(role == Role.GUARD);
+            stamina = new Stamina(role.hunter, role != Role.GUARD, pace);
+            combat = new CombatState(role.protection());
+            combat.cursed = role == Role.CURSED;
+            if (combat.cursed) combat.unstable = 1;
+            if (role == Role.MEDIC) combat.medic = new MedicState(pace);
+            if (role == Role.MELODY) combat.melody = new MelodyState(pace);
         }
 
         void sync(ServerPlayer player) {
-            HealthSync.send(player, current, maximum, combat.shield, combat.maxShield, combat.unstable);
+            HealthSync.send(player, current, maximum, combat.shield, combat.maxShield, combat.unstableCount(),
+                    combat.temporaryHealth(player.m_9236_().m_46467_()) ? 1 : 0);
         }
     }
 
@@ -342,6 +429,7 @@ public final class Lockdown {
                 .then(literal("clear").executes(c->configureExit(c.getSource(), true))));
         var join=literal("join").requires(Lockdown::admin); var form=literal("form").requires(Lockdown::admin);
         for(Role r:Role.values()){
+            if (r == Role.MIMIC) continue;
             join.then(literal(r.id()).executes(c->choose(c.getSource(),r)));
             if(r.hunter)form.then(literal(r.id()).then(net.minecraft.commands.Commands.m_82129_("variant",StringArgumentType.greedyString())
                 .suggests((c,b)->{ServerPlayer p=c.getSource().m_230896_();if(p==null)return b.buildFuture();for(String v:variants(p))if(v.startsWith(b.getRemaining().toLowerCase(Locale.ROOT)))b.suggest(v);return b.buildFuture();})
@@ -422,18 +510,29 @@ public final class Lockdown {
                 : reply(source, "В этих координатах нет точки лута.", false);
     }
 
-    public static boolean manualPickup(ServerPlayer player) {
-        return inCombat(round(player));
+    public static boolean hideDeathMessage(ServerPlayer player) {
+        var round = round(player);
+        return round.phase != Phase.LOBBY && round.roles.containsKey(player.m_20148_());
+    }
+
+    public static boolean manualPickup(ServerPlayer player, ItemEntity item) {
+        return inCombat(round(player)) || editing(player) || item.m_19880_().contains("LockdownPlayerDrop");
+    }
+
+    private static boolean restrictedHunter(ServerPlayer player) {
+        Round round = round(player);
+        Role role = round.roles.get(player.m_20148_());
+        return round.phase != Phase.LOBBY && role != null && !role.canUseSurvivorItems();
     }
 
     static boolean canUseReader(ServerPlayer player) {
-        return activeVitals(player) != null || editing(player);
+        return editing(player) || (activeVitals(player) != null && !restrictedHunter(player));
     }
 
     static boolean canSabotage(ServerPlayer player) {
         var round = round(player);
         var role = round.roles.get(player.m_20148_());
-        return role != null && role.hunter && activeVitals(player) != null && !abilitiesLocked(player)
+        return role != null && role.hunter && role != Role.MIMIC && activeVitals(player) != null && !abilitiesLocked(player)
                 && !lunging(player) && round.vitals.get(player.m_20148_()).passage == null;
     }
 
@@ -446,11 +545,17 @@ public final class Lockdown {
     static boolean canWorkObjective(ServerPlayer player) {
         Round round = round(player);
         Role role = round.roles.get(player.m_20148_());
-        return role != null && !role.hunter && activeVitals(player) != null && player.m_6084_()
+        return role != null && role.canUseSurvivorItems() && activeVitals(player) != null && player.m_6084_()
                 && !abilitiesLocked(player) && net.ltxprogrammer.changed.ability.GrabEntityAbility.getGrabberSafe(player).isEmpty();
     }
 
-    static void evacuate(ServerPlayer player, ExitSite.Kind exit) {
+    static void evacuate(ServerPlayer player, ExitSite.Kind exit, String key) {
+        var round = round(player);
+        if (round.practice) {
+            finish(player.m_20194_(), round, "Тренировка окончена.");
+            return;
+        }
+        if (active(round, player.m_20148_())) RoundExtras.escaped(player, exit, key);
         escape(player.m_20203_(), player, exit);
     }
 
@@ -487,7 +592,8 @@ public final class Lockdown {
     static void generatorStarted(ServerPlayer player, BlockPos center, int count, Map<UUID, Integer> work) {
         MinecraftServer server = player.m_20194_();
         Round round = round(player);
-        round.tasks.merge(player.m_20148_(), 1, Integer::sum);
+        round.report.task(player.m_20148_(), RoundPoints.Task.GENERATOR);
+        work.keySet().forEach(id -> RoundExtras.task(server, round, id, RoundPoints.Task.GENERATOR));
         RoundPoints.generatorShares(work).forEach((id, points) ->
                 award(server, id, points, RoundPoints.Task.GENERATOR.label));
         generatorNoise(player.m_20194_().m_129783_(), center, false);
@@ -524,11 +630,16 @@ public final class Lockdown {
         Round round = round(player);
         boolean managed = round.room.exists() || TestArena.get(server).ready() || ArenaSetup.get(server).complete(server);
         return managed && !editing(player) && (round.phase == Phase.LOBBY || round.phase == Phase.COUNTDOWN
-                || !round.roles.containsKey(player.m_20148_()));
+                || !round.roles.containsKey(player.m_20148_()) && !round.spectators.contains(player.m_20148_()));
     }
 
     static boolean canEdit(ServerPlayer player) {
-        return phase(player.m_20194_()) == Phase.LOBBY && admin(player.m_20203_());
+        MinecraftServer server = player.m_20194_();
+        return phase(server) == Phase.LOBBY && (admin(player.m_20203_()) || !server.m_6982_() && server.m_6992_());
+    }
+
+    static boolean canManageLobby(ServerPlayer player) {
+        return phase(player) == Phase.LOBBY && admin(player.m_20203_());
     }
 
     static void editorRequest(ServerPlayer player, int action) {
@@ -539,7 +650,19 @@ public final class Lockdown {
     static void lobbyRequest(ServerPlayer player, LobbyProtocol.Request request) {
         var games = games(player.m_20194_());
         Round current = round(player);
+        if (request.action() == LobbyProtocol.Action.PRACTICE) {
+            practice(player, request.value());
+            return;
+        }
+        if (request.action() == LobbyProtocol.Action.SAVE_MODE) {
+            WorldStats.get(player.m_20194_()).choose(player, request.value());
+            return;
+        }
         if (request.action() == LobbyProtocol.Action.CREATE || request.action() == LobbyProtocol.Action.JOIN) {
+            if (!WorldStats.get(player.m_20194_()).ready(player.m_20148_())) {
+                sendLobby(player, false, "Дождитесь загрузки профиля.");
+                return;
+            }
             if (editing(player) || current != games.common || current.roles.containsKey(player.m_20148_())) return;
             if (request.action() == LobbyProtocol.Action.CREATE) {
                 if (games.rooms.size() >= LobbyProtocol.CAPACITY) {
@@ -551,6 +674,10 @@ public final class Lockdown {
                 games.rooms.put(games.nextId++, current);
             } else {
                 current = games.rooms.get(request.value());
+                if (current != null && inCombat(current) && current.room.exists()) {
+                    joinSpectator(player, current);
+                    return;
+                }
                 if (current == null || current.phase != Phase.LOBBY || !current.room.exists()) {
                     sendLobby(player, false, "Комната закрыта или матч уже начался.");
                     return;
@@ -561,11 +688,35 @@ public final class Lockdown {
         games.prune();
     }
 
+    private static void joinSpectator(ServerPlayer player, Round round) {
+        UUID id = player.m_20148_();
+        if (!player.m_6084_() || !round.room.addSpectator(player)) {
+            sendLobby(player, false, "Нет свободного места для зрителя.");
+            return;
+        }
+        enterSpectator(player, round, true);
+        round.room.sync(player.m_20194_(), false);
+    }
+
+    private static void enterSpectator(ServerPlayer player, Round round, boolean open) {
+        UUID id = player.m_20148_();
+        round.spectators.add(id);
+        round.returnPoints.put(id, ArenaSetup.Point.at(player));
+        spectate(player, round, open);
+        syncProfile(player, round);
+    }
+
+    static void cancelCountdown(ServerPlayer player) {
+        Round round = round(player);
+        if (round.phase != Phase.COUNTDOWN || !round.roles.containsKey(player.m_20148_())) return;
+        finish(player.m_20194_(), round, "Запуск отменён: " + player.m_36316_().getName() + " снял готовность.");
+    }
+
     static boolean canWatch(ServerPlayer player) {
         Round round = round(player);
         UUID id = player.m_20148_();
-        return round.phase != Phase.LOBBY && player.m_5833_()
-                && (round.eliminated.contains(id) || round.escaped.contains(id));
+        return inCombat(round) && player.m_5833_()
+                && (round.eliminated.contains(id) || round.escaped.contains(id) || round.spectators.contains(id));
     }
 
     static List<String> watchable(ServerPlayer spectator) {
@@ -578,13 +729,21 @@ public final class Lockdown {
                 .toList();
     }
 
+    static LobbyProtocol.Team previewTeam(ServerPlayer player, LobbyProtocol.Team choice) {
+        Round round = round(player);
+        if (round.phase != Phase.COUNTDOWN || !round.room.contains(player.m_20148_())) return choice;
+        Role role = round.roles.get(player.m_20148_());
+        return role == null ? choice : role.hunter ? LobbyProtocol.Team.HUNTER : LobbyProtocol.Team.SURVIVOR;
+    }
+
     static void watch(ServerPlayer spectator, String name) {
         if (!canWatch(spectator)) return;
+        Round round = round(spectator);
         if (name.isEmpty()) {
+            round.watching.remove(spectator.m_20148_());
             spectator.m_9213_(spectator);
             return;
         }
-        Round round = round(spectator);
         for (ServerPlayer target : online(spectator.m_20194_())) {
             if (!target.m_36316_().getName().equals(name) || !target.m_6084_()
                     || !active(round, target.m_20148_())) continue;
@@ -593,9 +752,22 @@ public final class Lockdown {
                         target.m_20189_(), target.m_146908_(), target.m_146909_());
             }
             spectator.m_9213_(target);
+            round.watching.put(spectator.m_20148_(), target.m_20148_());
             return;
         }
-        round.room.send(spectator, false, "Этот игрок больше не участвует в раунде.");
+        round.room.send(spectator, true, "Игрок выбыл. Выберите другого.");
+    }
+
+    private static void stopWatching(MinecraftServer server, Round round, UUID target) {
+        round.watching.entrySet().removeIf(entry -> {
+            if (!entry.getValue().equals(target)) return false;
+            ServerPlayer viewer = find(server, entry.getKey());
+            if (viewer != null && canWatch(viewer)) {
+                viewer.m_9213_(viewer);
+                round.room.send(viewer, true, "Игрок выбыл. Выберите другого.");
+            }
+            return true;
+        });
     }
 
     @SubscribeEvent
@@ -621,7 +793,7 @@ public final class Lockdown {
             ServerPlayer player = find(server, entry.getKey());
             if (player == null || editing(player)) return "Один из участников покинул лобби.";
             Role role = entry.getValue();
-            if (role.hunter && form(round.forms.getOrDefault(role, role.defaultForm())) == null) {
+            if (role.hunter && form(selectedForm(player, round, role)) == null) {
                 return "Не найдена форма Changed для класса «" + role.label + "».";
             }
         }
@@ -777,9 +949,12 @@ public final class Lockdown {
 
         if (round.room.exists()) return reply(source, "Выберите класс в меню лобби.", false);
 
+        if (!WorldStats.get(player.m_20194_()).ready(player.m_20148_()) || role == Role.MIMIC
+                || !WorldStats.get(player.m_20194_()).player(player.m_20148_()).unlocked(role))
+            return reply(source, "Этот класс недоступен. Проверьте магазин и режим игры.", false);
         String form = null;
         if (role.hunter) {
-            form = round.forms.getOrDefault(role, role.defaultForm());
+            form = selectedForm(player, round, role);
             if (form(form) == null) return reply(source, "Для этого класса не найдена форма Changed.", false);
         }
         UUID id = player.m_20148_();
@@ -847,10 +1022,10 @@ public final class Lockdown {
         if (round.phase != Phase.LOBBY) status += " · " + Math.max(0, round.ticks / 20) + " сек.";
         return reply(source, status, true);
     }
-    private static CommandDispatcher<CommandSourceStack> dispatcher(MinecraftServer s){return s.m_129892_().m_82094_();}
-    private static CommandSourceStack elevated(ServerPlayer p){return p.m_20203_().m_81325_(4).m_81324_();}
-
-    private static int run(ServerPlayer p,String command){try{return dispatcher(p.m_20194_()).execute(command,elevated(p));}catch(Exception e){LOG.log(System.Logger.Level.WARNING,"Command failed: "+command+": "+e.getMessage());return 0;}}
+    private static String selectedForm(ServerPlayer player, Round round, Role role) {
+        var stats = WorldStats.get(player.m_20194_()).player(player.m_20148_());
+        return HunterSkins.form(role, stats, round.forms.getOrDefault(role, role.defaultForm()));
+    }
 
     private static TransfurVariant<?> form(String id) {
         return ChangedRegistry.TRANSFUR_VARIANT.getValue(new ResourceLocation(id));
@@ -911,6 +1086,30 @@ public final class Lockdown {
         return 1;
     }
 
+    private static void practice(ServerPlayer player, int value) {
+        var server = player.m_20194_();
+        var games = games(server);
+        var current = round(player);
+        if (current.practice && value < 0) {
+            finish(server, current, "Тренировка окончена.");
+            sendLobby(player, true, "Тренировка окончена.");
+            return;
+        }
+        if (current != games.common || current.phase != Phase.LOBBY || editing(player) || value < 0 || value >= Role.values().length) {
+            sendLobby(player, false, "Выйдите из комнаты перед тренировкой.");
+            return;
+        }
+        var role = Role.values()[value];
+        var demo = new Round(new LobbyRoom());
+        demo.practice = true;
+        demo.roles.put(player.m_20148_(), role);
+        games.rooms.put(games.nextId++, demo);
+        if (start(player.m_20203_(), 10) == 0) {
+            games.prune();
+            sendLobby(player, false, "Для полигона нужна готовая арена.");
+        } else sendLobby(player, false, "");
+    }
+
     private static int startLegacy(CommandSourceStack source, int minutes) {
         if (round(source).room.exists()) return reply(source, "Раунд запускает ведущий через меню.", false);
         round(source).rules = RoundRules.FREE;
@@ -919,14 +1118,20 @@ public final class Lockdown {
     private static int start(CommandSourceStack s,int minutes){
         MinecraftServer server=s.m_81377_();Round r=round(s);if(r.phase!=Phase.LOBBY)return reply(s,"Раунд уже запущен.",false);
         List<ServerPlayer> enrolled=new ArrayList<>();int survivors=0,hunters=0;for(ServerPlayer p:online(server)){Role role=r.roles.get(p.m_20148_());if(role!=null){enrolled.add(p);if(role.hunter)hunters++;else survivors++;}}
-        if(survivors<1||hunters<1)return reply(s,"Нужен минимум один выживший и один охотник онлайн.",false);
-        r.resolved.clear();for(ServerPlayer p:enrolled){Role role=r.roles.get(p.m_20148_());if(!role.hunter)continue;String id=r.forms.getOrDefault(role,role.defaultForm());if(id==null||form(id)==null){r.resolved.clear();return reply(s,"Не найдена форма для "+role.label+". Настройте /lockdown form "+role.id()+" <ID Changed>.",false);}r.resolved.put(p.m_20148_(),id);}
+        var progress = WorldStats.get(server);
+        for (ServerPlayer player : enrolled) {
+            UUID id = player.m_20148_();
+            if (!r.practice && (!progress.ready(id) || !progress.player(id).unlocked(r.roles.get(id))))
+                return reply(s, "Проверьте доступность класса и загрузку профиля.", false);
+        }
+        if(!r.practice && (survivors<1||hunters<1))return reply(s,"Нужен минимум один выживший и один охотник онлайн.",false);
+        r.resolved.clear();for(ServerPlayer p:enrolled){Role role=r.roles.get(p.m_20148_());if(!role.hunter)continue;String id=selectedForm(p,r,role);if(id==null||form(id)==null){r.resolved.clear();return reply(s,"Не найдена форма для "+role.label+". Настройте /lockdown form "+role.id()+" <ID Changed>.",false);}r.resolved.put(p.m_20148_(),id);}
         r.startError = null;
         if (!reserveArena(server, r)) return reply(s, "Не удалось создать копию арены. Проверьте границы и свободное место.", false);
         r.duration = minutes * RoundRules.MINUTE;
         r.objectives.reset(server.m_129783_());
         r.objectives.inspectArena(server.m_129783_(), r.arena, r.rules);
-        if (!hasEscapeRoute(server, r, 0)) {
+        if (!r.practice && !hasEscapeRoute(server, r, 0)) {
             r.arena.release(server.m_129783_());
             r.arena = ArenaInstance.BASE;
             r.objectives.reset(server.m_129783_());
@@ -980,6 +1185,10 @@ public final class Lockdown {
     }
 
     private static void begin(MinecraftServer server, Round round) {
+        if (round.room.exists() && !round.room.ready(round.roles.keySet())) {
+            finish(server, round, "Запуск отменён: не все участники готовы.");
+            return;
+        }
         for (var entry : round.roles.entrySet()) {
             ServerPlayer player = find(server, entry.getKey());
             if (player == null || !player.m_6084_()) {
@@ -1004,8 +1213,13 @@ public final class Lockdown {
         boolean testMap = TestArena.get(server).ready();
         ArenaSetup setup = ArenaSetup.get(server);
         Map<UUID, ArenaSetup.Point> destinations = new LinkedHashMap<>();
+        Map<ArenaSetup.Point, Integer> occupancy = new HashMap<>();
         var survivorSpawns = setup.shuffledSpawns(false);
         var hunterSpawns = setup.shuffledSpawns(true);
+        if (round.rules.infection() && setup.training() && setup.infectionSpawn() != null
+                && round.roles.size() <= ArenaSetup.PLAYERS_PER_SPAWN) {
+            survivorSpawns = List.of(setup.infectionSpawn());
+        }
         for (var entry : round.roles.entrySet()) {
             UUID id = entry.getKey();
             ServerPlayer player = find(server, id);
@@ -1027,14 +1241,18 @@ public final class Lockdown {
             }
             player.m_20124_(net.minecraft.world.entity.Pose.STANDING);
             player.m_6210_();
-            List<ArenaSetup.Point> points = role.hunter ? hunterSpawns : survivorSpawns;
+            boolean separateSpawn = role.hunter && role != Role.MIMIC;
+            List<ArenaSetup.Point> points = separateSpawn ? hunterSpawns : survivorSpawns;
             if (points.isEmpty()) {
-                points = List.of(testMap ? TestArena.teamSpawn(player, role.hunter) : ArenaSetup.Point.at(player));
+                points = List.of(testMap ? TestArena.teamSpawn(player, separateSpawn) : ArenaSetup.Point.at(player));
             }
             points = points.stream().map(round.arena::at).toList();
-            ArenaSetup.Point safe = ArenaSetup.chooseSpawn(player, points, destinations.values());
+            ArenaSetup.Point safe = ArenaSetup.chooseSpawn(points, occupancy, point ->
+                    point.safeFor(player, candidate -> destinations.values().stream().noneMatch(candidate::overlaps)));
             if (safe == null) {
-                finish(server, round, "Запуск отменён: точка появления " + role.label + " заблокирована или без пола.");
+                String team = separateSpawn ? "охотников" : "выживших";
+                finish(server, round, "Запуск отменён: нет свободного места для " + team
+                        + ". Проверьте пол и добавьте спавны. На одну точку — до " + ArenaSetup.PLAYERS_PER_SPAWN + " игроков.");
                 return;
             }
             destinations.put(id, safe);
@@ -1052,6 +1270,26 @@ public final class Lockdown {
         round.room.sync(server, false);
     }
 
+    private static void spawnPracticeTarget(ServerPlayer player, Round round, Role role) {
+        var level = (ServerLevel) player.m_9236_();
+        var profile = new com.mojang.authlib.GameProfile(UUID.randomUUID(), "LockdownDummy");
+        var target = new net.minecraftforge.common.util.FakePlayer(level, profile);
+        var pos = player.m_20182_().m_82549_(player.m_20252_(1).m_82490_(3));
+        var spot = new ArenaSetup.Point(level.m_46472_().m_135782_(), pos.f_82479_, player.m_20186_(), pos.f_82481_,
+                player.m_146908_() + 180, 0).safeFor(target, p -> Math.hypot(p.x() - player.m_20185_(), p.z() - player.m_20189_()) >= 2);
+        if (spot == null) return;
+        Role dummyRole = role.hunter || role == Role.MEDIC ? Role.LAB_ASSISTANT : Role.HOPPER;
+        target.m_7678_(spot.x(), spot.y(), spot.z(), spot.yaw(), 0);
+        player.f_8906_.m_9829_(new net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket(
+                net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, target));
+        if (!level.m_7967_(target)) return;
+        round.practiceTarget = target;
+        round.roles.put(target.m_20148_(), dummyRole);
+        var vitals = new Vitals(dummyRole.maxHealth(), dummyRole, 1);
+        if (role == Role.MEDIC) vitals.current = 1;
+        round.vitals.put(target.m_20148_(), vitals);
+    }
+
     private static void launchRound(MinecraftServer server, Round round) {
         AccessControl.closeDoors(server, round.arena);
         FloorLootSpawns.reset(server, true, round.arena);
@@ -1064,11 +1302,19 @@ public final class Lockdown {
         }
         round.phase = Phase.RUNNING;
         round.ticks = round.duration;
+        round.room.resetReady();
+        for (UUID id : round.room.spectators()) {
+            ServerPlayer viewer = find(server, id);
+            if (viewer != null && viewer.m_6084_()) enterSpectator(viewer, round, false);
+        }
         for (var entry : round.roles.entrySet()) {
             ServerPlayer player = find(server, entry.getKey());
             int extraHealth = !entry.getValue().hunter && round.modifiers.contains(LobbyProtocol.Modifier.EXTRA_HEALTH) ? 1 : 0;
             Role role = entry.getValue();
-            Vitals vitals = new Vitals(role.maxHealth() + extraHealth, role);
+            if (!round.practice && round.rules.standard()) WorldStats.get(server).operations(entry.getKey());
+            round.report.register(entry.getKey(), player.m_36316_().getName(), role,
+                    WorldStats.get(server).player(entry.getKey()).extras(), round.resolved.getOrDefault(entry.getKey(), ""));
+            Vitals vitals = new Vitals(role.maxHealth() + extraHealth, role, round.rules.pace());
             vitals.lastSafe = round.spawnPoints.get(entry.getKey());
             player.m_20334_(0, 0, 0);
             player.f_19789_ = 0;
@@ -1081,29 +1327,71 @@ public final class Lockdown {
             round.vitals.put(entry.getKey(), vitals);
             vitals.sync(player);
             vitals.stamina.sync(player, 0);
+            // A server restart can leave the previous round's knife in the saved inventory.
+            removeItem(player, RoundItems.KNIFE.get());
+            if (!role.hunter && round.knives()) giveInfectionKnife(player);
+            RoleTitle.show(player, role, false);
+        }
+        if (round.practice) {
+            var entry = round.roles.entrySet().iterator().next();
+            var player = find(server, entry.getKey());
+            if (player != null) {
+                spawnPracticeTarget(player, round, entry.getValue());
+                sendLobby(player, false, "Полигон · без наград.");
+            }
         }
         syncProfiles(server, round);
         round.room.sync(server, false);
-        for (var entry : round.roles.entrySet()) {
-            tell(find(server, entry.getKey()), "Раунд начался · " + entry.getValue().label + " · " + entry.getValue().abilityName());
-        }
+    }
+
+    private static void giveInfectionKnife(ServerPlayer player) {
+        var knife = new ItemStack(RoundItems.KNIFE.get());
+        if (storeRoundItem(player, knife)) return;
+        var inventory = player.m_150109_();
+        var previous = inventory.m_8020_(0);
+        var level = (ServerLevel) player.m_9236_();
+        var drop = new ItemEntity(level, player.m_20185_(), player.m_20186_() + 0.1, player.m_20189_(), previous);
+        drop.m_20334_(0, 0, 0);
+        drop.m_20049_("LockdownPlayerDrop");
+        if (!level.m_7967_(drop)) return;
+        inventory.m_6836_(0, knife);
+        inventory.m_6596_();
+        trackRoundDrop(player, drop);
     }
 
     private static void finish(MinecraftServer server, Round round, String reason) {
         if (round.phase == Phase.LOBBY) return;
+        if (round.practiceTarget != null) {
+            UUID id = round.practiceTarget.m_20148_();
+            releaseRoundGrabs(server, round);
+            round.practiceTarget.m_146870_();
+            round.practiceTarget = null;
+            round.roles.remove(id);
+            round.vitals.remove(id);
+            for (var player : online(server)) if (round.roles.containsKey(player.m_20148_())) {
+                player.f_8906_.m_9829_(new net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket(List.of(id)));
+            }
+        }
+        round.roles.keySet().forEach(MimicSilence::clear);
         if (!reason.isEmpty()) broadcast(server, round, reason + " Эвакуировано: " + round.escaped.size() + ".");
         releaseRoundGrabs(server, round);
         round.puddles.values().forEach(LootPuddle::remove);
         round.puddles.clear();
+        round.shards.forEach(Entity::m_146870_);
+        round.shards.clear();
         for (var entry : round.vitals.entrySet()) {
             setCamouflage(server, entry.getKey(), entry.getValue(), 0);
+            if (entry.getValue().disguise != null) syncDisguise(server, entry.getKey(), null);
             ServerPlayer player = find(server, entry.getKey());
             if (player != null) {
+                entry.getValue().vent.clear(player);
                 cancelLunge(player, entry.getValue());
+                RoleTitle.clear(player);
                 if (waiting(player, entry.getValue())) player.m_21195_(blindness());
                 Stamina.clearEffects(player);
                 CombatState.clear(player);
                 clearRoundInventory(player);
+                RoleTitle.clear(player);
             }
         }
         for (UUID id : round.transformed) {
@@ -1121,7 +1409,7 @@ public final class Lockdown {
         }
         if (TestArena.get(server).ready()) {
             for (ServerPlayer player : online(server)) {
-                if (round.roles.containsKey(player.m_20148_())) {
+                if (round.roles.containsKey(player.m_20148_()) || round.spectators.contains(player.m_20148_())) {
                     if (player.m_6084_()) TestArena.lobby(player);
                     else round.lobbyOnRespawn.add(player.m_20148_());
                 }
@@ -1148,6 +1436,8 @@ public final class Lockdown {
         for (ServerPlayer player : online(server)) {
             if (round.vitals.containsKey(player.m_20148_())) HealthSync.hide(player);
         }
+        round.hunt.lighting.stop(server.m_129783_());
+        round.hunt.clear();
         round.vitals.clear();
         round.checkWinAfterDeath = false;
         round.previousModes.clear();
@@ -1156,8 +1446,9 @@ public final class Lockdown {
         round.eliminated.clear();
         round.escaped.clear();
         round.abandoned.clear();
-        round.kills.clear();
-        round.tasks.clear();
+        round.report = new RoundReport();
+        round.spectators.clear();
+        round.watching.clear();
         round.cooldown.clear();
         round.phase = Phase.LOBBY;
         round.ticks = 0;
@@ -1166,10 +1457,10 @@ public final class Lockdown {
         syncProfiles(server, round);
         round.room.sync(server, true, reason);
     }
-    private static boolean active(Round r,UUID id){return r.roles.containsKey(id)&&!r.eliminated.contains(id)&&!r.escaped.contains(id);}
+    static boolean active(Round r,UUID id){return r.roles.containsKey(id)&&!r.eliminated.contains(id)&&!r.escaped.contains(id);}
 
     private static void checkWin(MinecraftServer server, Round round) {
-        if (!inCombat(round)) return;
+        if (!inCombat(round) || round.practice) return;
         int survivors = 0;
         int hunters = 0;
         for (ServerPlayer player : online(server)) {
@@ -1185,17 +1476,43 @@ public final class Lockdown {
 
     private static void conclude(MinecraftServer server, Round round, boolean huntersWon, String reason) {
         if (!inCombat(round)) return;
+        if (round.practice) {
+            finish(server, round, "Тренировка окончена.");
+            return;
+        }
+        round.hunt.lighting.stop(server.m_129783_());
         round.phase = Phase.WRAP_UP;
+        for (var entry : round.vitals.entrySet()) {
+            if (entry.getValue().combat.melody == null) continue;
+            var player = find(server, entry.getKey());
+            if (player != null) HealthSync.clearMelody(player);
+        }
+        round.roles.keySet().forEach(MimicSilence::clear);
+        round.shards.forEach(Entity::m_146870_);
+        round.shards.clear();
         round.devices.reset(server);
         round.exits.reset();
         var stats = WorldStats.get(server);
-        round.roles.forEach((id, role) -> stats.recordRound(id, role.hunter,
-                role.hunter == huntersWon && !round.abandoned.contains(id),
-                round.kills.getOrDefault(id, 0), round.tasks.getOrDefault(id, 0) + (round.escaped.contains(id) ? 1 : 0)));
-
-        String winner = huntersWon ? "Образцы победили." : "Выжившие победили.";
+        round.roles.forEach((id, role) -> {
+            var result = round.report.player(id);
+            boolean won = role.hunter == huntersWon && !round.abandoned.contains(id);
+            RoundExtras.finish(server, round, id, role, won);
+            stats.recordRound(id, role.hunter, won,
+                    result.kills, result.died, result.completed() + (result.escaped ? 1 : 0));
+        });
         releaseRoundGrabs(server, round);
-        round.ticks = 6 * 20;
+        round.ticks = RoundReport.END_TICKS;
+        var summary = round.report.summary(round.rules.standard());
+        for (ServerPlayer viewer : online(server)) {
+            UUID id = viewer.m_20148_();
+            Role role = round.roles.get(id);
+            if (role == null && !round.spectators.contains(id)) continue;
+            boolean won = role != null && role.hunter == huntersWon;
+            String heading = huntersWon ? (won ? "Охота удалась" : "Победили образцы")
+                    : (won ? "Побег удался" : "Победили выжившие");
+            HealthSync.scene(viewer, new RoundReport.Scene(false, heading, summary, round.report.mvp(round.rules.standard())));
+            RoleTitle.clear(viewer);
+        }
         for (var entry : round.vitals.entrySet()) {
             setCamouflage(server, entry.getKey(), entry.getValue(), 0);
             ServerPlayer player = find(server, entry.getKey());
@@ -1205,15 +1522,19 @@ public final class Lockdown {
                 CombatState.clear(player);
                 removeBaton(player);
                 HealthSync.stamina(player, HealthSync.StaminaHud.HIDDEN);
+                entry.getValue().vent.clear(player);
                 HealthSync.hunter(player, HealthSync.HunterHud.HIDDEN);
                 cancelLunge(player, entry.getValue());
             }
         }
-        broadcast(server, round, reason + winner + " До возвращения в лобби 6 секунд.");
         syncProfiles(server, round);
         round.room.sync(server, false);
     }
-    private static void spectate(ServerPlayer p,Round r){r.previousModes.putIfAbsent(p.m_20148_(),p.f_8941_.m_9290_());p.m_143403_(GameType.SPECTATOR);r.room.send(p,true,"");}
+    private static void spectate(ServerPlayer player, Round round, boolean open) {
+        round.previousModes.putIfAbsent(player.m_20148_(), player.f_8941_.m_9290_());
+        player.m_143403_(GameType.SPECTATOR);
+        round.room.send(player, open, "");
+    }
     private static void returnKeys(ServerPlayer player, Round round) {
         var inventory = player.m_150109_();
         var point = round.vitals.get(player.m_20148_()).lastSafe;
@@ -1244,14 +1565,18 @@ public final class Lockdown {
         round.devices.interrupt(target);
         returnKeys(target, round);
         round.escaped.add(id);
+        round.report.player(id).escaped = true;
+        stopWatching(server, round, id);
         if (exit != null) {
             award(server, id, RoundPoints.escape(exit, round.rules.standard(), round.duration, round.ticks), "Побег");
         }
+        var escapedVitals = round.vitals.get(id);
+        if (escapedVitals != null) setCamouflage(server, id, escapedVitals, 0);
         Stamina.clearEffects(target);
         CombatState.clear(target);
         removeBaton(target);
         HealthSync.hide(target);
-        spectate(target,round);
+        spectate(target, round, true);
         round.room.sync(server,false);
         broadcast(server,round,target.m_36316_().getName()+" эвакуировался.");
         checkWin(server,round);
@@ -1267,7 +1592,12 @@ public final class Lockdown {
         if (!inCombat(round) || !active(round, id)) {
             return reply(source, "Способность доступна только активному участнику.", false);
         }
+        if (round.roles.get(id) == Role.MELODY) return toggleMelody(player) ? 1 : 0;
+        if (round.roles.get(id).specialist()) return useClassSkill(player, 0) ? 1 : 0;
+        if (round.roles.get(id) == Role.CURSED) return 0;
         if (round.devices.active(player) || round.generators.repairing(player) || round.vitals.get(id).passage != null) return 0;
+        if (round.roles.get(id) == Role.MIMIC && (lunging(player)
+                || net.ltxprogrammer.changed.ability.GrabEntityAbility.getGrabberSafe(player).isPresent())) return 0;
         if (abilitiesLocked(player)) {
             return reply(source, "Сначала отдышитесь.", false);
         }
@@ -1275,18 +1605,18 @@ public final class Lockdown {
             return reply(source, "Перезарядка: " + ((round.cooldown.get(id) + 19) / 20) + " сек.", false);
         }
 
-        ServerPlayer target;
-        int result = 1;
         switch (round.roles.get(id)) {
+            case MIMIC -> { return mimicAbsorb(player, round, round.vitals.get(id)) ? 1 : 0; }
             case LAB_ASSISTANT -> {
-                long now = player.m_9236_().m_46467_();
                 var combat = round.vitals.get(id).combat;
-                combat.mobilizedUntil = now + 800;
-                combat.intoxicatedUntil = combat.mobilizedUntil + 900;
-                startCooldown(round, player, 150);
-                tell(player, "Мобилизирующий стимулятор · 40 с");
+                if (combat.injection != null) return 0;
+                var hand = player.m_21205_().m_41720_() != RoundItems.STIMULANT.get()
+                        && player.m_21206_().m_41720_() == RoundItems.STIMULANT.get()
+                        ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                combat.injection = StimInjection.begin(player, hand, true, player.m_9236_().m_46467_());
                 return 1;
             }
+            case MEDIC -> { return toggleMedicSyringe(player) ? 1 : 0; }
             case GUARD -> {
                 var combat = round.vitals.get(id).combat;
                 if (combat.batonToken != null) return reply(source, "Дубинка уже активна.", false);
@@ -1296,35 +1626,17 @@ public final class Lockdown {
                 combat.batonHits = 0;
                 combat.contacts.clear();
                 combat.batonSwingAt = 0;
-                combat.batonUntil = player.m_9236_().m_46467_() + 1000;
+                combat.batonUntil = player.m_9236_().m_46467_() + 1000 * round.rules.pace();
                 var inventory = player.m_150109_();
                 inventory.m_6836_(slot, RoundItems.baton(combat.batonToken));
                 inventory.f_35977_ = slot;
                 inventory.m_6596_();
                 player.f_8906_.m_9829_(new ClientboundSetCarriedItemPacket(slot));
-                tell(player, "Дубинка · 50 с · 4 попадания");
+                tell(player, "Дубинка · " + 50 * round.rules.pace() + " с · 4 попадания");
                 return 1;
             }
-            case STALKER -> {
-                Vitals vitals = round.vitals.get(id);
-                vitals.fadeUntil = player.m_9236_().m_46467_() + 6 * 20;
-                if (vitals.camouflage == 0) setCamouflage(player.m_20194_(), id, vitals, 1);
-            }
-            case RUNNER -> result = run(player, "effect give @s minecraft:speed 7 2 true");
-            case CONDUIT -> {
-                target = nearest(player, round, false, 24);
-                if (target == null) return reply(source, "Нет выживших в пределах 24 блоков.", false);
-                result = run(target, "effect give @s minecraft:glowing 4 0 true");
-            }
-            case BRUTE -> round.vitals.get(id).braceUntil = player.m_9236_().m_46467_() + 7 * 20;
+            default -> { return 0; }
         }
-
-        if (result <= 0) return reply(source, "Не удалось применить эффект.", false);
-        int cooldown = round.modifiers.contains(LobbyProtocol.Modifier.FAST_ABILITIES) ? 15 : 30;
-        round.cooldown.put(id, cooldown * 20);
-        syncProfile(player, round);
-        tell(player, "Способность активирована. Перезарядка: " + cooldown + " сек.");
-        return 1;
     }
 
     private static boolean inCombat(Round round) {
@@ -1349,33 +1661,138 @@ public final class Lockdown {
 
     private static boolean intoxicated(ServerPlayer player, CombatState combat, long now) {
         if (now < combat.mobilizedUntil || now >= combat.intoxicatedUntil) return false;
-        combat.invertedUntil = now + 500;
-        player.m_7292_(new MobEffectInstance(MobEffects.f_19604_,500,0,false,false));
-        tell(player, "Интоксикация · тошнота и обратное управление на 25 с");
+        int duration = 500 * round(player).rules.pace();
+        combat.invertedUntil = now + duration;
+        player.m_7292_(new MobEffectInstance(MobEffects.f_19604_,duration,0,false,false));
+        tell(player, "Интоксикация · тошнота и обратное управление на " + duration / 20 + " с");
         return true;
     }
 
-    static boolean useConsumable(ServerPlayer player, boolean healing) {
-        Vitals vitals = activeVitals(player);
-        if (vitals == null) return false;
-        Round round = round(player);
-        Role role = round.roles.get(player.m_20148_());
-        if (role.hunter || (!healing && role != Role.LAB_ASSISTANT)) return false;
+    static boolean toggleMedicSyringe(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        if (vitals == null || vitals.combat.medic == null) return false;
+        var medic = vitals.combat.medic;
+        if (medic.drawn) {
+            removeItem(player, RoundItems.MEDIC_SYRINGE.get());
+            medic.drawn = false;
+            return true;
+        }
+
+        long now = player.m_9236_().m_46467_();
+        if (now < medic.syringeReady || abilitiesLocked(player)) return false;
+        int slot = availableHotbarSlot(player);
+        if (slot < 0) {
+            tell(player, "Освободите одно место на панели быстрого доступа.");
+            return false;
+        }
+        var inventory = player.m_150109_();
+        inventory.m_6836_(slot, new ItemStack(RoundItems.MEDIC_SYRINGE.get()));
+        inventory.f_35977_ = slot;
+        inventory.m_6596_();
+        player.f_8906_.m_9829_(new ClientboundSetCarriedItemPacket(slot));
+        medic.drawn = true;
+        return true;
+    }
+
+    static void activateMedicVeil(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        if (vitals == null || vitals.combat.medic == null || abilitiesLocked(player)) return;
+        var medic = vitals.combat.medic;
+        if (medic.veilCharge > 0 || player.m_9236_().m_46467_() < medic.veilReady) return;
+        medic.beginVeil(player);
+        setCamouflage(player.m_20194_(), player.m_20148_(), vitals, 4);
+    }
+
+    static boolean startMedicInjection(ServerPlayer medic, ServerPlayer patient, InteractionHand hand) {
+        var vitals = activeVitals(medic);
+        if (vitals == null || vitals.combat.medic == null || !vitals.combat.medic.drawn
+                || vitals.combat.injection != null || abilitiesLocked(medic)
+                || medic.m_21120_(hand).m_41720_() != RoundItems.MEDIC_SYRINGE.get()) return false;
+        var round = round(medic);
+        long now = medic.m_9236_().m_46467_();
+        if (now < vitals.combat.medic.syringeReady || round.devices.active(medic)
+                || round.generators.repairing(medic) || !canTreat(round, medic, patient)) return false;
+        vitals.combat.injection = StimInjection.beginMedical(medic, patient, hand, now);
+        return true;
+    }
+
+    private static boolean canTreat(Round round, ServerPlayer medic, ServerPlayer patient) {
+        if (patient == null || !patient.m_6084_() || patient.m_9236_() != medic.m_9236_()
+                || round(patient) != round || !active(round, patient.m_20148_())
+                || round.roles.get(patient.m_20148_()).hunter) return false;
+        return medic == patient || medic.m_20270_(patient) <= 3.25 && medic.m_142582_(patient);
+    }
+
+    private static boolean completeTreatment(ServerPlayer medic, Round round, StimInjection injection,
+                                             MedicState state, long now) {
+        var patient = find(medic.m_20194_(), injection.recipient());
+        if (!canTreat(round, medic, patient)) return false;
+        var vitals = round.vitals.get(patient.m_20148_());
+        boolean full = vitals.current == vitals.maximum;
+        vitals.current = Math.min(vitals.maximum, vitals.current + 1);
+        if (vitals.combat.cursed && !full) vitals.combat.unstable = 1;
+        if (patient == medic) {
+            vitals.combat.medicSpeedUntil = now + 30 * 20 * vitals.pace;
+            if (full) vitals.combat.temporaryHealthUntil = Math.max(vitals.combat.temporaryHealthUntil, now + 30 * 20 * vitals.pace);
+        } else if (ThreadLocalRandom.current().nextBoolean()) {
+            vitals.combat.temporaryHealthUntil = Math.max(vitals.combat.temporaryHealthUntil, now + 40 * 20 * vitals.pace);
+        }
+        if (medic != patient && !full) RoundExtras.event(medic, "heal");
+        vitals.sync(patient);
+        state.drawn = false;
+        state.syringeReady = now + MedicState.SYRINGE_COOLDOWN;
+        return true;
+    }
+
+    static boolean startStimItem(ServerPlayer player, InteractionHand hand) {
+        var vitals = activeVitals(player);
+        if (vitals == null || vitals.combat.injection != null) return false;
+        var round = round(player);
+        if (abilitiesLocked(player) || round.devices.active(player) || round.generators.repairing(player)) return false;
         long now = player.m_9236_().m_46467_();
         var combat = vitals.combat;
-        if (intoxicated(player,combat,now)) return false;
-        int multiplier = role == Role.LAB_ASSISTANT ? 5 : 4;
-        if (healing) {
-            if (vitals.current >= vitals.maximum || now < combat.healingUntil) return false;
-            combat.healingUntil = now + 160L * multiplier / 4;
-            combat.nextHealing = now + 65;
-            tell(player, "Медгель постепенно восстанавливает здоровье.");
+        if (!stimItemReady(player, round, combat, now)) return false;
+        combat.injection = StimInjection.begin(player, hand, false, now);
+        return true;
+    }
+
+    private static void tickInjection(ServerPlayer player, Round round, CombatState combat, long now) {
+        var injection = combat.injection;
+        if (injection == null) return;
+        if (!player.m_6084_() || !injection.stillHeld(player) || abilitiesLocked(player)
+                || round.devices.active(player) || round.generators.repairing(player)) {
+            combat.injection = null;
+            HealthSync.stimAnimation(player, StimInjection.Animation.CANCEL, injection.hand());
+            return;
+        }
+        if (now < injection.completesAt()) return;
+        combat.injection = null;
+        if (injection.recipient() != null) {
+            if (!completeTreatment(player, round, injection, combat.medic, now)) {
+                HealthSync.stimAnimation(player, StimInjection.Animation.CANCEL, injection.hand());
+                return;
+            }
+        } else if (injection.ability()) {
+            combat.mobilizedUntil = now + 800 * round.rules.pace();
+            combat.intoxicatedUntil = combat.mobilizedUntil + 900 * round.rules.pace();
+            startCooldown(round, player, 150);
+            tell(player, "Мобилизирующий стимулятор · " + 40 * round.rules.pace() + " с");
         } else {
-            if (now < combat.itemStimUntil) return false;
-            combat.itemStimUntil = now + 240L * multiplier / 4;
+            if (!stimItemReady(player, round, combat, now)) {
+                HealthSync.stimAnimation(player, StimInjection.Animation.CANCEL, injection.hand());
+                return;
+            }
+            combat.itemStimUntil = now + (round.roles.get(player.m_20148_()) == Role.LAB_ASSISTANT ? 300 : 240) * round.rules.pace();
             tell(player, "Стимулятор · +10% скорости");
         }
-        return true;
+        if (!injection.charge().m_41619_()) RoundItems.emptyStimulantInHand(player, injection.hand());
+        HealthSync.stimAnimation(player, StimInjection.Animation.FINISH, injection.hand());
+    }
+
+    private static boolean stimItemReady(ServerPlayer player, Round round, CombatState combat, long now) {
+        var role = round.roles.get(player.m_20148_());
+        return (role == Role.LAB_ASSISTANT || role == Role.MIMIC)
+                && !intoxicated(player, combat, now) && now >= combat.itemStimUntil;
     }
 
     static boolean validBaton(ServerPlayer player, ItemStack stack) {
@@ -1388,7 +1805,7 @@ public final class Lockdown {
         removeItem(guard, RoundItems.BATON.get());
     }
 
-    private static void removeItem(ServerPlayer player, net.minecraft.world.item.Item item) {
+    static void removeItem(ServerPlayer player, net.minecraft.world.item.Item item) {
         var inventory = player.m_150109_();
         for (int i=0;i<inventory.m_6643_();i++) {
             if (inventory.m_8020_(i).m_41720_() == item) inventory.m_6836_(i, ItemStack.f_41583_);
@@ -1428,20 +1845,21 @@ public final class Lockdown {
         long now = guard.m_9236_().m_46467_();
         if (now < baton.batonSwingAt || !guard.m_142582_(hunter)) return;
         baton.batonSwingAt = now + 15;
-        baton.personalBoostUntil = baton.dutyUntil = now + 60;
+        baton.personalBoostUntil = baton.dutyUntil = now + 60 * attacker.pace;
         int stage = baton.contacts.merge(hunter.m_20148_(),1,Integer::sum);
         if (defender.current > 0) {
             var concussion = defender.combat;
             long targetTime = hunter.m_9236_().m_46467_();
-            concussion.strikeLockedUntil = Math.max(concussion.strikeLockedUntil,targetTime+25);
+            concussion.strikeLockedUntil = Math.max(concussion.strikeLockedUntil,targetTime + 25 * defender.pace);
             concussion.concussion = stage;
-            concussion.concussionUntil = targetTime + (stage == 4 ? 200 : stage == 3 ? 100 : 25);
+            concussion.concussionUntil = targetTime + (stage == 4 ? 200 : stage == 3 ? 100 : 25) * defender.pace;
             if (stage == 3) {
                 concussion.crawl = false;
-                concussion.blurredUntil = targetTime + 90;
+                concussion.blurredUntil = targetTime + 90 * defender.pace;
             } else if (stage == 4) {
                 concussion.crawl = false;
-                concussion.knockedOutUntil = targetTime + 200;
+                concussion.knockedOutUntil = targetTime + 200 * defender.pace;
+                RoundExtras.event(guard, "knockout");
                 defender.stamina.addFatigue(25);
                 releaseGrab(hunter);
                 cancelLunge(hunter, defender);
@@ -1450,60 +1868,59 @@ public final class Lockdown {
                 case 1 -> "I"; case 2 -> "II"; default -> "III";
             });
         }
-        if (++baton.batonHits == 4) endBaton(guard,round,baton,true);
+        if (++baton.batonHits == 4) {
+            var level = (ServerLevel) hunter.m_9236_();
+            level.m_8767_(net.minecraft.core.particles.ParticleTypes.f_123747_,
+                    hunter.m_20185_(), hunter.m_20186_() + 1, hunter.m_20189_(), 1, 0, 0, 0, 0);
+            endBaton(guard,round,baton,true);
+        } else {
+            RoundItems.setBatonHits(guard.m_21205_(), baton.batonHits);
+            guard.m_150109_().m_6596_();
+        }
     }
 
 
-    private static void eliminate(ServerPlayer player, Round round, Entity killer) {
+    private static void eliminate(ServerPlayer player, Round round, Entity killer, DamageSource source) {
         UUID id = player.m_20148_();
         if (round.eliminated.add(id)) {
+            MimicSilence.clear(id);
             if (killer instanceof ChangedEntity form) killer = form.getUnderlyingPlayer();
             if (killer instanceof ServerPlayer attacker) {
                 UUID attackerId = attacker.m_20148_();
                 Role attacking = round.roles.get(attackerId);
                 Role victim = round.roles.get(id);
                 if (attacking != null && victim != null && attacking.hunter != victim.hunter) {
-                    round.kills.merge(attackerId, 1, Integer::sum);
+                    if (attacking.hunter && !round.report.hasKill()) RoundExtras.event(attacker, "first_kill");
                     award(player.m_20194_(), attackerId, RoundPoints.kill(attacking.hunter), "Убийство");
                 }
             }
+            UUID killerId = killer instanceof ServerPlayer attacker ? attacker.m_20148_() : null;
+            HealthSync.scene(player, round.report.death(id, killerId, source.m_6157_(player), round.duration - round.ticks));
+            stopWatching(player.m_20194_(), round, id);
             round.devices.interrupt(player);
             removeBaton(player);
+            removeItem(player, RoundItems.MEDIC_SYRINGE.get());
             LootPuddle puddle = LootPuddle.create(player, killer);
             if (puddle != null) round.puddles.put(puddle.entityId(), puddle);
             Vitals vitals = round.vitals.get(id);
             if (vitals != null) {
+                if (vitals.disguise != null) syncDisguise(player.m_20194_(), id, null);
                 setCamouflage(player.m_20194_(), id, vitals, 0);
+                vitals.vent.clear(player);
                 cancelLunge(player, vitals);
             }
             releaseGrab(player);
             Stamina.clearEffects(player);
             CombatState.clear(player);
-            HealthSync.hide(player);
-            broadcast(player.m_20194_(), round, player.m_36316_().getName() + " выбыл.");
             round.checkWinAfterDeath = true;
             round.room.sync(player.m_20194_(), false);
         }
     }
 
-    private static void setCamouflage(MinecraftServer server, UUID id, Vitals vitals, int level) {
+    static void setCamouflage(MinecraftServer server, UUID id, Vitals vitals, int level) {
         if (vitals.camouflage == level) return;
         vitals.camouflage = level;
         for (ServerPlayer viewer : online(server)) HealthSync.camouflage(viewer, id, level);
-    }
-
-    private static void updateStalkers(MinecraftServer server, Round round) {
-        for (ServerPlayer player : online(server)) {
-            UUID id = player.m_20148_();
-            if (round.roles.get(id) != Role.STALKER || !active(round, id)) continue;
-            Vitals vitals = round.vitals.get(id);
-            if (vitals == null) continue;
-            vitals.crouchTicks = player.m_6144_() ? Math.min(100, vitals.crouchTicks + 1) : 0;
-            boolean camouflaged = vitals.crouchTicks >= 100
-                    || player.m_9236_().m_46467_() < vitals.fadeUntil;
-            int camouflage = camouflaged ? 1 : 0;
-            setCamouflage(server, id, vitals, camouflage);
-        }
     }
 
     private static void syncProfile(ServerPlayer player, Round round) {
@@ -1514,6 +1931,7 @@ public final class Lockdown {
             case LOBBY -> role == null ? "Выберите класс в /lockdown." : "Подготовьтесь к началу раунда.";
             case COUNTDOWN -> "Дождитесь открытия сектора.";
             case RUNNING, FINAL -> role == null ? "Наблюдайте за раундом."
+                    : role == Role.MIMIC ? "Постарайтесь скрытно убить каждого выжившего"
                     : role.hunter ? "Не дайте выжившим покинуть комплекс." : round.generators.complete() ? "Найдите выход из комплекса."
                     : "Служебный лифт или генераторы · " + round.generators.activeCount() + "/" + round.rules.generators();
             case WRAP_UP -> "Скоро возвращение в лобби.";
@@ -1559,6 +1977,20 @@ public final class Lockdown {
         return true;
     }
 
+    static boolean useClassSkill(ServerPlayer player, int index) {
+        Round round = round(player);
+        Vitals v = activeVitals(player);
+        Role role = round.roles.get(player.m_20148_());
+        if (v == null || role == null || !role.specialist() || abilitiesLocked(player) || v.lunge != null
+                || v.passage != null || round.devices.active(player) || v.vent.locked()
+                || net.ltxprogrammer.changed.ability.GrabEntityAbility.getGrabberSafe(player).isPresent()) return false;
+        if (role.hunter) {
+            var grab = grab(player);
+            if (strikeLocked(player) || grab != null && grab.grabbedEntity != null) return false;
+        }
+        return round.hunt.use(player, round, role, index, player.m_9236_().m_46467_());
+    }
+
     public static boolean hunterSkill(ServerPlayer hunter, HunterAbility.Skill skill) {
         MinecraftServer server = hunter.m_20194_();
         if (server == null) return false;
@@ -1568,7 +2000,11 @@ public final class Lockdown {
         Vitals vitals = round.vitals.get(id);
         if (!inCombat(round) || !active(round, id) || role == null || !role.hunter || vitals == null
                 || abilitiesLocked(hunter)) return false;
-        if (round.devices.active(hunter) || vitals.passage != null || skill == HunterAbility.Skill.STRIKE && strikeLocked(hunter)) return false;
+        if (round.devices.active(hunter) || round.generators.repairing(hunter) || vitals.passage != null
+                || skill == HunterAbility.Skill.STRIKE && strikeLocked(hunter)) return false;
+        if (role == Role.POSSESSED && skill == HunterAbility.Skill.SCENT) return false;
+        if (vitals.hunt.moving() || vitals.hunt.strikeAt > hunter.m_9236_().m_46467_()) return false;
+        if (skill == HunterAbility.Skill.SHARD && role != Role.MIMIC) return false;
         var grab = grab(hunter);
         if (skill != HunterAbility.Skill.SCENT && (vitals.lunge != null
                 || ((lockdown.mixin.SpawnTeleportAccessor) hunter.f_8906_).lockdown$pendingPosition() != null)) return false;
@@ -1582,6 +2018,16 @@ public final class Lockdown {
 
         long now = hunter.m_9236_().m_46467_();
         if (vitals.hunterCooldowns.getOrDefault(skill, 0L) > now) return false;
+        if (skill == HunterAbility.Skill.STRIKE && role.specialist()) {
+            if (!round.hunt.strike(hunter, round, role, now)) return false;
+            syncHunter(hunter, round, vitals, now);
+            return true;
+        }
+        if (skill == HunterAbility.Skill.SOFTEN) {
+            vitals.vent.toggle(hunter, round.arena, now);
+            syncHunter(hunter, round, vitals, now);
+            return true;
+        }
         if (skill == HunterAbility.Skill.PASSAGE) {
             vitals.passage = DoorPassage.start(hunter, now);
             if (vitals.passage == null) {
@@ -1591,10 +2037,11 @@ public final class Lockdown {
             hunter.m_5661_(text("Проникновение · 3 с"), true);
             return true;
         }
+        if (skill == HunterAbility.Skill.SHARD && !throwShard(hunter, round, vitals)) return false;
         vitals.hunterCooldowns.put(skill, now + 20L * skill.cooldownSeconds);
         if (skill == HunterAbility.Skill.SCENT) {
-            vitals.scentUntil = now + 15 * 20;
-        } else {
+            vitals.scentUntil = now + 15 * 20 * vitals.pace;
+        } else if (skill != HunterAbility.Skill.SHARD) {
             vitals.lunge = new HunterLunge(hunter, skill);
             hunter.m_6858_(false);
             hunter.m_21011_(InteractionHand.MAIN_HAND, true);
@@ -1609,7 +2056,8 @@ public final class Lockdown {
         if (server == null) return false;
         var round = round(player);
         var vitals = round.vitals.get(player.m_20148_());
-        return inCombat(round) && vitals != null && vitals.lunge != null;
+        return inCombat(round) && vitals != null && (vitals.lunge != null || vitals.hunt.moving()
+                || player.m_9236_().m_46467_() < vitals.combat.rootUntil);
     }
 
     private static void updateLunges(MinecraftServer server, Round round) {
@@ -1630,15 +2078,21 @@ public final class Lockdown {
             ServerPlayer target = lunge.advance(hunter, targets);
             if (target != null) {
                 if (lunge.skill == HunterAbility.Skill.STRIKE) {
-                    takeSegment(target, round, hunter.m_269291_().m_269075_(hunter), hunter, true);
+                    Role role = round.roles.get(id);
+                    if (role.specialist()) round.hunt.hit(hunter, target, round, role, hunter.m_9236_().m_46467_());
+                    else takeSegments(target, round, hunter.m_269291_().m_269075_(hunter), hunter, true, role == Role.MIMIC ? 2 : 1);
                     lunge.hit = true;
                 } else {
                     lunge.grabTarget = target;
                 }
             }
             if (lunge.finished()) {
+                if (lunge.skill == HunterAbility.Skill.STRIKE) {
+                    vitals.hunt.jumps = 0;
+                    vitals.hunt.jumpUntil = 0;
+                }
                 if (lunge.grabTarget != null) lunge.hit = attachGrab(hunter, lunge.grabTarget, vitals);
-                if (!lunge.hit) hunter.m_7292_(new MobEffectInstance(MobEffects.f_19597_, 20, 0, false, false));
+                if (!lunge.hit) hunter.m_7292_(new MobEffectInstance(MobEffects.f_19597_, 20 * vitals.pace, 0, false, false));
                 cancelLunge(hunter, vitals);
             }
         }
@@ -1667,8 +2121,10 @@ public final class Lockdown {
                 hunter.m_146908_(), hunter.m_146909_(), Set.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT));
     }
 
-    private static List<ServerPlayer> activeSurvivors(ServerPlayer hunter, Round round) {
-        return online(hunter.m_20194_()).stream()
+    static List<ServerPlayer> activeSurvivors(ServerPlayer hunter, Round round) {
+        var players = new ArrayList<>(online(hunter.m_20194_()));
+        if (round.practiceTarget != null) players.add(round.practiceTarget);
+        return players.stream()
                 .filter(p -> p.m_9236_() == hunter.m_9236_() && p.m_6084_() && active(round, p.m_20148_()))
                 .filter(p -> !round.roles.get(p.m_20148_()).hunter)
                 .toList();
@@ -1707,11 +2163,100 @@ public final class Lockdown {
         }
         HealthSync.hunter(hunter, new HealthSync.HunterHud(
                 skillSeconds(vitals, HunterAbility.Skill.GRAB, now), skillSeconds(vitals, HunterAbility.Skill.STRIKE, now),
-                skillSeconds(vitals, HunterAbility.Skill.SCENT, now), skillSeconds(vitals, HunterAbility.Skill.PASSAGE, now), closest, marked));
+                skillSeconds(vitals, HunterAbility.Skill.SCENT, now), skillSeconds(vitals, HunterAbility.Skill.PASSAGE, now),
+                skillSeconds(vitals, HunterAbility.Skill.SHARD, now), closest, marked,
+                vitals.vent.softened, vitals.vent.remaining(now), vitals.vent.cooldown(now)));
     }
 
     private static int skillSeconds(Vitals vitals, HunterAbility.Skill skill, long now) {
         return (int) (Math.max(0, vitals.hunterCooldowns.getOrDefault(skill, 0L) - now + 19) / 20);
+    }
+
+    private static boolean mimicAbsorb(ServerPlayer player, Round round, Vitals vitals) {
+        var eye = player.m_20299_(1);
+        var end = player.m_19907_(4, 1, false).m_82450_();
+        LootPuddle victim = null;
+        double distance = Double.POSITIVE_INFINITY;
+        for (LootPuddle puddle : round.puddles.values()) {
+            double at = puddle.targetDistance(player, eye, end);
+            if (at < distance) {
+                victim = puddle;
+                distance = at;
+            }
+        }
+        if (victim == null) {
+            if (vitals.absorbedSkin == null) {
+                tell(player, "Наведитесь на лужу в пределах 4 блоков.");
+                return false;
+            }
+            vitals.disguise = vitals.disguise == null ? vitals.absorbedSkin : null;
+            syncDisguise(player.m_20194_(), player.m_20148_(), vitals.disguise);
+            tell(player, vitals.disguise == null ? "Маскировка снята." : "Внешность скопирована.");
+            return true;
+        }
+        UUID skin = victim.absorb(player);
+        if (skin == null) return false;
+        round.puddles.remove(victim.entityId());
+        vitals.absorbedSkin = skin;
+        vitals.current = Math.min(vitals.maximum, vitals.current + 1);
+        vitals.sync(player);
+        tell(player, "Поглощено · нажмите навык класса ещё раз, чтобы принять внешность.");
+        return true;
+    }
+
+    private static void syncDisguise(MinecraftServer server, UUID player, UUID appearance) {
+        for (ServerPlayer observer : online(server)) HealthSync.disguise(observer, player, appearance);
+    }
+
+    private static boolean throwShard(ServerPlayer hunter, Round round, Vitals vitals) {
+        if (vitals.combat.unstableCount() >= vitals.current) {
+            tell(hunter, "Для броска нужно устойчивое деление ХП.");
+            return false;
+        }
+        var level = (ServerLevel) hunter.m_9236_();
+        var shard = new net.minecraft.world.entity.projectile.Snowball(level, hunter);
+        shard.m_37446_(new ItemStack(ForgeRegistries.ITEMS.getValue(new ResourceLocation("minecraft", "slime_ball"))));
+        shard.m_37251_(hunter, hunter.m_146909_(), hunter.m_146908_(), 0, 1.55F, 0);
+        if (!level.m_7967_(shard)) return false;
+        round.shards.removeIf(Entity::m_213877_);
+        round.shards.add(shard);
+        vitals.combat.unstable++;
+        vitals.sync(hunter);
+        return true;
+    }
+
+    @SubscribeEvent
+    public void shardImpact(net.minecraftforge.event.entity.ProjectileImpactEvent event) {
+        if (!(event.getProjectile() instanceof net.minecraft.world.entity.projectile.Snowball shard)
+                || !(shard.m_19749_() instanceof ServerPlayer hunter)) return;
+        Round round = round(hunter);
+        if (!round.shards.remove(shard)) return;
+        event.setImpactResult(net.minecraftforge.event.entity.ProjectileImpactEvent.ImpactResult.STOP_AT_CURRENT_NO_DAMAGE);
+        shard.m_146870_();
+        if (!inCombat(round) || !(event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit)
+                || !(hit.m_82443_() instanceof ServerPlayer victim) || blocked(hunter, victim)
+                || !isHunterVersusSurvivor(round, hunter, victim)) return;
+        applyContestedHit(victim, round, hunter);
+        if (!victim.m_6084_()) return;
+        victim.m_7292_(new MobEffectInstance(MobEffects.f_19597_, MimicSilence.SECONDS * 20, 0, false, false));
+        MimicSilence.apply(victim.m_20148_());
+        tell(victim, "Латексный ошмёток · голос отключён на 60 с.");
+    }
+
+    static boolean applyContestedHit(ServerPlayer target, Round round, ServerPlayer attacker) {
+        Vitals vitals = round.vitals.get(target.m_20148_());
+        if (vitals == null || vitals.current <= 0 || !active(round, target.m_20148_())) return false;
+        if (target.m_9236_().m_46467_() < vitals.combat.lastChanceUntil) return false;
+        if (vitals.combat.contested) {
+            return takeSegments(target, round, attacker.m_269291_().m_269075_(attacker), attacker, false, 1, true);
+        } else if (vitals.combat.unstableCount() < vitals.current) {
+            vitals.combat.contested = true;
+            vitals.sync(target);
+            HitParticles.contested(target, attacker);
+            RoundExtras.hit(attacker, target, round, false);
+            return true;
+        }
+        return false;
     }
 
     private static void sendGrab(ServerPlayer hunter, GrabEntityPacket packet) {
@@ -1777,18 +2322,21 @@ public final class Lockdown {
                     || !(grab.grabbedEntity instanceof ServerPlayer victim) || !isGrabPair(hunter, victim)) {
                 releaseGrab(hunter);
                 hunterVitals.grabbedPlayer = null;
-                hunterVitals.grabTicks = 0;
+                hunterVitals.grabTicks = hunterVitals.grabDamage = 0;
                 continue;
             }
             if (hunterVitals.grabbedPlayer != victim) {
                 hunterVitals.grabbedPlayer = victim;
-                hunterVitals.grabTicks = 0;
+                hunterVitals.grabTicks = hunterVitals.grabDamage = 0;
             }
-            if (++hunterVitals.grabTicks < 5 * 20) continue;
+            if (++hunterVitals.grabTicks < 5 * 20 * hunterVitals.pace) continue;
 
             hunterVitals.grabTicks = 0;
             if (round.vitals.get(victim.m_20148_()).current == 1) releaseGrab(hunter);
+            int before = round.vitals.get(victim.m_20148_()).current;
             takeSegment(victim, round, hunter.m_269291_().m_269075_(hunter), hunter, false);
+            hunterVitals.grabDamage += Math.max(0, before - round.vitals.get(victim.m_20148_()).current);
+            if (hunterVitals.grabDamage == 2 && before > round.vitals.get(victim.m_20148_()).current) RoundExtras.event(hunter, "grab_two");
         }
     }
 
@@ -1820,23 +2368,36 @@ public final class Lockdown {
         long now = target.m_9236_().m_46467_();
         if (attacker == null) {
             if (now < vitals.nextEnvironmentalHit) return;
-            vitals.nextEnvironmentalHit = now + 20;
+            vitals.nextEnvironmentalHit = now + 20 * vitals.pace;
         }
         if (attacker instanceof ServerPlayer hunter && isHunterVersusSurvivor(round, hunter, target)) return;
         if (attacker instanceof ServerPlayer player && attacksHunter(round, player, target)
-                && (source.m_7640_() != player || !holdsSword(player))) return;
+                && (round.rules.infection() || source.m_7640_() != player || !holdsSword(player))) return;
 
         takeSegment(target, round, source, attacker, true);
     }
 
     private static boolean takeSegment(ServerPlayer target, Round round, DamageSource source, Entity attacker, boolean knockback) {
+        return takeSegments(target, round, source, attacker, knockback, 1);
+    }
+
+    static boolean takeSegments(ServerPlayer target, Round round, DamageSource source, Entity attacker,
+                                        boolean knockback, int damage) {
+        return takeSegments(target, round, source, attacker, knockback, damage, false);
+    }
+
+    static boolean takeSegments(ServerPlayer target, Round round, DamageSource source, Entity attacker,
+                                        boolean knockback, int damage, boolean consumeContested) {
         Vitals vitals = round.vitals.get(target.m_20148_());
         if (vitals == null || vitals.current <= 0 || !active(round, target.m_20148_())) return false;
         Role role = round.roles.get(target.m_20148_());
         long now = target.m_9236_().m_46467_();
         boolean playerHit = attacker != null && attacker != target;
         var combat = vitals.combat;
-        if (playerHit && now < combat.invulnerableUntil) return false;
+        if (now < combat.lastChanceUntil || !consumeContested && playerHit && now < combat.invulnerableUntil) return false;
+        if (combat.cursed) Hunt.cursed(target, vitals, round.roles.entrySet().stream()
+                .noneMatch(entry -> !entry.getValue().hunter && !entry.getKey().equals(target.m_20148_())
+                        && active(round, entry.getKey())));
         Role attacking = attacker instanceof ServerPlayer player ? round.roles.get(player.m_20148_()) : null;
         if (knockback && !role.hunter && attacking != null && attacking.hunter && vitals.adrenaline.resists(now)) {
             target.m_5661_(text("Адреналин помог избежать потери ХП"), true);
@@ -1844,43 +2405,70 @@ public final class Lockdown {
         }
         if (playerHit) {
             double window = (role == Role.GUARD ? CombatConfig.GUARD_WINDOW : CombatConfig.HIT_WINDOW).get();
-            combat.invulnerableUntil = now + CombatConfig.ticks(window);
+            combat.invulnerableUntil = now + CombatConfig.ticks(window) * vitals.pace;
         }
         round.generators.interrupt(target);
         round.devices.interrupt(target);
-        if (combat.shield > 0) {
+        int protectionBefore = combat.shield;
+        int healthBefore = vitals.current + (combat.temporaryHealth(now) ? 1 : 0);
+        int before = healthBefore + protectionBefore;
+        if (!consumeContested && combat.shield > 0) {
             combat.shield--;
         } else {
-            vitals.current--;
-            if (playerHit && combat.unstable > 0) combat.unstable--;
-            else combat.unstable = Math.min(combat.unstable,vitals.current);
-            if (role.hunter) vitals.nextHeal = now + 60 * 20;
+            if (!consumeContested && combat.temporaryHealth(now)) {
+                combat.temporaryHealthUntil = 0;
+                damage--;
+            }
+            if (damage > 0) {
+                vitals.current = Math.max(0, vitals.current - damage);
+                int selfMarksLost = combat.contested ? damage - 1 : damage;
+                combat.contested = false;
+                if (playerHit || combat.cursed) combat.unstable = Math.max(0, combat.unstable - selfMarksLost);
+                combat.unstable = Math.min(combat.unstable, vitals.current);
+                if (role.hunter) vitals.nextHeal = now + 60 * 20 * vitals.pace;
+            }
+        }
+        int healthLost = healthBefore - vitals.current - (combat.temporaryHealth(now) ? 1 : 0);
+        if (healthLost > 0) HitParticles.health(target, attacker, healthLost);
+        else if (combat.shield < protectionBefore) HitParticles.armor(target, attacker);
+        Hunt.protect(vitals, now);
+        int lost = before - vitals.current - combat.shield - (combat.temporaryHealth(now) ? 1 : 0);
+        if (lost > 0 && !role.hunter) {
+            if (attacker instanceof ServerPlayer hunter) RoundExtras.hit(hunter, target, round, healthLost > 0);
+            if (attacking != null && attacking.hunter) round.report.damage(attacker.m_20148_(), lost);
+            notifyMedics(target, round, now);
         }
         vitals.sync(target);
-        if (!role.hunter && vitals.current > 0) combat.escapeUntil = now + CombatConfig.ticks(CombatConfig.ESCAPE_SECONDS.get());
+        if (!role.hunter && vitals.current > 0 && now >= combat.lastChanceUntil) {
+            combat.escapeUntil = now + (combat.melody != null ? 60 : CombatConfig.ticks(CombatConfig.ESCAPE_SECONDS.get())) * vitals.pace;
+        }
         if (knockback && attacker instanceof ServerPlayer player && attacksHunter(round, player, target)) {
             Vitals attackerVitals = round.vitals.get(player.m_20148_());
             if (attackerVitals != null) {
                 attackerVitals.stamina.penalize(player, attackerVitals.adrenaline.strength(now));
-                player.m_7292_(new MobEffectInstance(MobEffects.f_19597_, 3 * 20, 0, false, false));
+                player.m_7292_(new MobEffectInstance(MobEffects.f_19597_, 3 * 20 * vitals.pace, 0, false, false));
             }
         }
 
         var level = (ServerLevel) target.m_9236_();
         level.m_269196_(target, source);
+        if (vitals.current == 0 && target == round.practiceTarget) {
+            vitals.current = vitals.maximum;
+            return true;
+        }
         if (vitals.current == 0) {
-            eliminate(target, round, attacker);
+            eliminate(target, round, attacker, source);
             target.m_21231_().m_289194_(source, target.m_21223_());
             target.m_21153_(0);
             target.m_6667_(source);
-        } else if (knockback && attacker != null && attacker != target && target.m_9236_().m_46467_() >= vitals.braceUntil) {
+        } else if (knockback && attacker != null && attacker != target) {
             target.m_147240_(0.4, attacker.m_20185_() - target.m_20185_(), attacker.m_20189_() - target.m_20189_());
             target.f_19811_ = true;
         }
         return true;
     }
 
-    private static Vitals activeVitals(ServerPlayer player) {
+    static Vitals activeVitals(ServerPlayer player) {
         MinecraftServer server = player.m_20194_();
         if (server == null) return null;
         Round round = round(player);
@@ -1926,11 +2514,39 @@ public final class Lockdown {
 
     static void toggleCrawl(ServerPlayer player) {
         var vitals = activeVitals(player);
-        if (vitals == null || devices(player).active(player) || round(player).generators.repairing(player)
+        if (vitals == null || round(player).roles.get(player.m_20148_()).hunter || devices(player).active(player) || round(player).generators.repairing(player)
                 || movementLocked(player) || lunging(player)
                 || forcedCrouch(player) || net.ltxprogrammer.changed.ability.GrabEntityAbility.getGrabberSafe(player).isPresent()) return;
+        if (vitals.combat.crawl && DuctCrawl.occupiedDuct(player) != null) return;
         vitals.combat.crawl = !vitals.combat.crawl;
         if (vitals.combat.crawl) player.m_6858_(false);
+    }
+
+    public static boolean softened(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        return vitals != null && vitals.vent.softened;
+    }
+
+    public static boolean ventLocked(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        return vitals != null && vitals.vent.locked();
+    }
+
+    public static BlockPos ventCamera(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        return vitals == null ? null : vitals.vent.camera();
+    }
+
+    static void ventAction(ServerPlayer player, int action) {
+        var vitals = activeVitals(player);
+        if (vitals == null || !vitals.vent.locked()) return;
+        vitals.vent.choose(player, action);
+        syncHunter(player, round(player), vitals, player.m_9236_().m_46467_());
+    }
+
+    public static boolean survivorVentCrawl(ServerPlayer player) {
+        var role = round(player).roles.get(player.m_20148_());
+        return role != null && !role.hunter && player.m_6084_() && crawling(player);
     }
 
     public static boolean crawling(ServerPlayer player) {
@@ -1943,9 +2559,15 @@ public final class Lockdown {
         return vitals != null && vitals.combat.crouched(player.m_9236_().m_46467_());
     }
 
+    public static boolean knockedOut(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        return vitals != null && vitals.combat.knockedOut(player.m_9236_().m_46467_());
+    }
+
     public static boolean movementLocked(ServerPlayer player) {
         var vitals = activeVitals(player);
-        return vitals != null && (waiting(player, vitals) || vitals.combat.knockedOut(player.m_9236_().m_46467_()));
+        return vitals != null && (vitals.vent.locked() || waiting(player, vitals)
+                || vitals.combat.knockedOut(player.m_9236_().m_46467_()));
     }
 
     private static net.minecraft.world.effect.MobEffect blindness() {
@@ -1960,14 +2582,14 @@ public final class Lockdown {
         return waiting(player, vitals) ? (int) ((vitals.hunterReadyAt - player.m_9236_().m_46467_() + 19) / 20) : 0;
     }
 
-    private static boolean strikeLocked(ServerPlayer player) {
+    static boolean strikeLocked(ServerPlayer player) {
         var vitals = activeVitals(player);
         return vitals != null && player.m_9236_().m_46467_() < vitals.combat.strikeLockedUntil;
     }
 
     public static boolean sprintLocked(ServerPlayer player) {
         var stamina = activeStamina(player);
-        return stamina != null && (stamina.locked() || RoundStatus.stunned(player) || lunging(player)
+        return stamina != null && (player.m_9236_().m_46467_() < activeVitals(player).combat.runBlockedUntil || stamina.locked() || RoundStatus.stunned(player) || lunging(player)
                 || crawling(player) || forcedCrouch(player) || movementLocked(player));
     }
 
@@ -1995,7 +2617,9 @@ public final class Lockdown {
         if (!jumpAllowed(player)) return false;
         Vitals vitals = round(player).vitals.get(player.m_20148_());
         long now = player.m_9236_().m_46467_();
-        return stamina.jump(player, now, vitals.adrenaline.strength(now));
+        if (!stamina.jump(player, now, vitals.adrenaline.strength(now))) return false;
+        if (round(player).roles.get(player.m_20148_()) == Role.HOPPER) vitals.hunt.jump(now);
+        return true;
     }
 
     private static boolean isHunterVersusSurvivor(Round round, ServerPlayer hunter, ServerPlayer survivor) {
@@ -2021,6 +2645,12 @@ public final class Lockdown {
 
             long now = player.m_9236_().m_46467_();
             var combat = vitals.combat;
+            tickInjection(player, round, combat, now);
+            if (combat.temporaryHealthUntil != 0 && combat.temporaryHealthUntil <= now) {
+                combat.temporaryHealthUntil = 0;
+                vitals.sync(player);
+            }
+            if (combat.medic != null) tickMedic(player, round, vitals, now);
             if (round.ticks % 5 == 0 && player.m_20096_() && !player.m_5830_()
                     && !combat.crawl && vitals.passage == null && vitals.lunge == null
                     && net.ltxprogrammer.changed.ability.GrabEntityAbility.getGrabberSafe(player).isEmpty()) {
@@ -2032,24 +2662,32 @@ public final class Lockdown {
                 player.m_20334_(0, Math.min(0, player.m_20184_().f_82480_), 0);
             }
             boolean hunter = round.roles.get(id).hunter;
+            if (hunter) Stamina.equalizeHunterBaseSpeed(player);
             if (combat.crouched(now) || combat.crawl) player.m_6858_(false);
-            vitals.stamina.update(player, vitals.adrenaline.strength(now),now < combat.mobilizedUntil,combat.knockedOut(now));
+            vitals.stamina.update(player, vitals.adrenaline.strength(now), now < combat.mobilizedUntil,
+                    combat.knockedOut(now), (1 + combat.aura.recovery) * (combat.circuit ? 1.2 : 1)
+                            * (combat.medic != null && now < combat.medic.reactionUntil ? 1.2 : 1));
             if (combat.batonToken != null && now >= combat.batonUntil) endBaton(player,round,combat,false);
-            if (combat.nextHealing > 0 && now >= combat.nextHealing && now <= combat.healingUntil) {
-                if (vitals.current < vitals.maximum) {
-                    vitals.current++;
-                    vitals.sync(player);
-                }
-                combat.nextHealing = now + 65;
-            }
-            if (combat.healingUntil < now) combat.nextHealing = 0;
             boolean nearDuty = !hunter && receivesDuty(player,round,now);
             List<UUID> teammates = combat.batonToken == null ? List.of() : online(server).stream()
                     .filter(other -> other != player && other.m_9236_() == player.m_9236_()
                             && active(round,other.m_20148_()) && !round.roles.get(other.m_20148_()).hunter)
                     .limit(LobbyProtocol.CAPACITY).map(ServerPlayer::m_20148_).toList();
             combat.update(player,now,nearDuty,teammates);
-            if (!hunter) continue;
+            if (!hunter) {
+                DuctCrawl.openHatchAhead(player, (ServerLevel) player.m_9236_());
+                var nearbyHunter = hunterInDuct(player, round, server);
+                if (vitals.vent.pressureHit(nearbyHunter != null, now, vitals.pace)) {
+                    applyContestedHit(player, round, nearbyHunter);
+                }
+                continue;
+            }
+            boolean venting = vitals.vent.locked();
+            vitals.vent.tick(player, now);
+            boolean inVent = Ventilation.inside(player);
+            if (vitals.inVent && !inVent) vitals.leftVent = now;
+            vitals.inVent = inVent;
+            if (venting && !vitals.vent.locked()) syncHunter(player, round, vitals, now);
             boolean passing = vitals.passage != null;
             updatePassage(player, vitals, now);
             if (round.ticks % 20 == 0 || vitals.scentUntil == now || passing && vitals.passage == null) {
@@ -2057,10 +2695,214 @@ public final class Lockdown {
             }
             if (vitals.current < vitals.maximum && now >= vitals.nextHeal) {
                 vitals.current++;
-                vitals.nextHeal = now + 60 * 20;
+                vitals.nextHeal = now + 60 * 20 * vitals.pace;
                 vitals.sync(player);
             }
         }
+    }
+
+    private static int rhythmAllowance(ServerPlayer player) {
+        return Math.min(9, Math.max(0, Math.round(player.f_8943_ / 100f) * 3));
+    }
+
+    static boolean melodyPlaying(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        return vitals != null && vitals.combat.melody != null && vitals.combat.melody.playing;
+    }
+
+    private static boolean toggleMelody(ServerPlayer player) {
+        var vitals = activeVitals(player);
+        if (vitals == null || vitals.combat.melody == null) return false;
+        var song = vitals.combat.melody;
+        long now = player.m_9236_().m_46467_();
+        if (now < song.ready) return false;
+        if (song.playing) {
+            song.stop(now);
+        } else {
+            var round = round(player);
+            if (abilitiesLocked(player) || round.devices.active(player) || round.generators.repairing(player)) return false;
+            song.begin(now, ThreadLocalRandom.current().nextInt());
+        }
+        HealthSync.melodyAudio(player, song.playing, song.track);
+        syncMelody(player, round(player), song, now);
+        return true;
+    }
+
+    static void selectMelody(ServerPlayer player, int option, String radius) {
+        var vitals = activeVitals(player);
+        if (vitals == null || vitals.combat.melody == null || vitals.combat.melody.playing) return;
+        var song = vitals.combat.melody;
+        var tracks = MelodyState.Track.values();
+        var difficulty = MelodyState.Difficulty.values();
+        if (option < 0 || option >= tracks.length * difficulty.length) return;
+        try {
+            song.speedRadius = Math.max(10, Math.min(40, Integer.parseInt(radius)));
+        } catch (NumberFormatException ignored) {
+            return;
+        }
+        song.track = tracks[option / difficulty.length];
+        song.difficulty = difficulty[option % difficulty.length];
+        syncMelody(player, round(player), song, player.m_9236_().m_46467_());
+    }
+
+    static void melodyHit(ServerPlayer player, int button, String pattern) {
+        if (button < 0 || button > 1 || !melodyPlaying(player)) return;
+        var round = round(player);
+        var song = round.vitals.get(player.m_20148_()).combat.melody;
+        if (!Integer.toString(song.seed).equals(pattern)) return;
+        long now = player.m_9236_().m_46467_();
+        int combo = song.combo;
+        song.hit(button, song.elapsed(now) - rhythmAllowance(player));
+        if (combo == 19 && song.combo == 20 && song.difficulty == MelodyState.Difficulty.HARD) RoundExtras.event(player, "rhythm");
+        syncMelody(player, round, song, now);
+    }
+
+    private static void tickMelodies(MinecraftServer server, Round round) {
+        var players = online(server).stream()
+                .filter(p -> p.m_6084_() && active(round, p.m_20148_()) && round.vitals.containsKey(p.m_20148_()))
+                .toList();
+        for (var player : players) round.vitals.get(player.m_20148_()).combat.aura.clearEffects();
+
+        for (var player : players) {
+            var song = round.vitals.get(player.m_20148_()).combat.melody;
+            if (song == null) continue;
+            long now = player.m_9236_().m_46467_();
+            if (song.playing) {
+                song.expire(song.elapsed(now) - rhythmAllowance(player));
+                double strength = song.strength();
+                if (strength > 0) {
+                    double radius = song.track.radius(song.speedRadius, song.difficulty);
+                    for (var nearby : players) {
+                        if (nearby.m_9236_() == player.m_9236_() && player.m_20270_(nearby) <= radius) {
+                            var id = nearby.m_20148_();
+                            round.vitals.get(id).combat.aura.apply(song.track, round.roles.get(id).hunter, strength);
+                        }
+                    }
+                }
+            }
+            if (round.ticks % 4 == 0 || song.revision != song.sent.revision()) syncMelody(player, round, song, now);
+        }
+
+        for (var player : players) {
+            var id = player.m_20148_();
+            var combat = round.vitals.get(id).combat;
+            var medic = combat.medic;
+            long now = player.m_9236_().m_46467_();
+            if (round.cooldown.getOrDefault(id, 0) <= 0
+                    && (medic == null || medic.syringeReady <= now && medic.veilReady <= now)) {
+                combat.aura.credit = 0;
+                continue;
+            }
+            int extra = combat.aura.extraCooldownTicks();
+            if (extra <= 0) continue;
+            round.cooldown.computeIfPresent(id, (ignored, remaining) -> Math.max(0, remaining - extra));
+            if (medic != null) {
+                if (medic.syringeReady > now) medic.syringeReady = Math.max(now, medic.syringeReady - extra);
+                if (medic.veilReady > now) medic.veilReady = Math.max(now, medic.veilReady - extra);
+            }
+        }
+    }
+
+    private static void syncMelody(ServerPlayer player, Round round, MelodyState song, long now) {
+        var pursuers = round.vitals.get(player.m_20148_()).adrenaline.pursuers(now);
+        int hunters = 0;
+        int closest = -1;
+        for (var hunter : online(player.m_20194_())) {
+            var id = hunter.m_20148_();
+            if (hunter.m_9236_() != player.m_9236_() || !hunter.m_6084_()
+                    || !isHunterVersusSurvivor(round, hunter, player) || !active(round, id)) continue;
+            float distance = hunter.m_20270_(player);
+            if (distance > 32) continue;
+            if (!pursuers.contains(id)) continue;
+            hunters++;
+            int meters = Math.round(distance);
+            if (closest < 0 || meters < closest) closest = meters;
+        }
+        var hud = new MelodyState.Hud(song.playing, song.track, song.difficulty, song.speedRadius,
+                CombatState.seconds(song.ready, now), song.seed, song.playing ? song.elapsed(now) : 0,
+                song.next, song.combo, song.feedback, song.revision, hunters, closest);
+        if (!hud.equals(song.sent)) {
+            song.sent = hud;
+            HealthSync.melody(player, hud);
+        }
+    }
+
+    @SubscribeEvent
+    public void melodyOnTracking(PlayerEvent.StartTracking event) {
+        if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer source
+                && melodyPlaying(source) && round(viewer) == round(source)) {
+            HealthSync.melodyAudio(viewer, source, round(source).vitals.get(source.m_20148_()).combat.melody.track);
+        }
+    }
+
+    private static void notifyMedics(ServerPlayer patient, Round round, long now) {
+        for (var medic : online(patient.m_20194_())) {
+            if (medic == patient || medic.m_9236_() != patient.m_9236_() || !medic.m_6084_()
+                    || round.roles.get(medic.m_20148_()) != Role.MEDIC || !active(round, medic.m_20148_())
+                    || medic.m_20270_(patient) > 50) continue;
+            var vitals = round.vitals.get(medic.m_20148_());
+            if (vitals != null) vitals.combat.medic.react(now);
+        }
+    }
+
+    private static void tickMedic(ServerPlayer player, Round round, Vitals vitals, long now) {
+        var medic = vitals.combat.medic;
+        if (medic.veilCharge > 0) {
+            int hunters = 0;
+            for (var other : online(player.m_20194_())) {
+                if (other.m_9236_() == player.m_9236_() && other.m_6084_() && player.m_20270_(other) <= 20
+                        && isHunterVersusSurvivor(round, other, player) && active(round, other.m_20148_())) hunters++;
+            }
+            setCamouflage(player.m_20194_(), player.m_20148_(), vitals, medic.tickVeil(player, now, hunters));
+        }
+
+        List<UUID> wounded = medic.sent.wounded();
+        UUID most = medic.sent.mostWounded();
+        if (round.ticks % 5 == 0) {
+            wounded = new ArrayList<>();
+            most = null;
+            double worst = 0;
+            for (var ally : online(player.m_20194_())) {
+                var id = ally.m_20148_();
+                var role = round.roles.get(id);
+                if (ally == player || ally.m_9236_() != player.m_9236_() || !ally.m_6084_() || role == null
+                        || role.hunter || !active(round, id) || player.m_20270_(ally) > 85) continue;
+                var wound = round.vitals.get(id);
+                double injury = 1 - (double) wound.current / wound.maximum;
+                if (injury <= 0) continue;
+                wounded.add(id);
+                if (injury > worst) {
+                    worst = injury;
+                    most = id;
+                }
+            }
+        }
+        var hud = new MedicState.Hud(medic.drawn, CombatState.seconds(medic.syringeReady, now),
+                CombatState.seconds(medic.veilReady, now), (int) Math.ceil(medic.veilCharge),
+                CombatState.seconds(medic.reactionUntil, now), List.copyOf(wounded), most);
+        if (!hud.equals(medic.sent)) {
+            medic.sent = hud;
+            HealthSync.medic(player, hud);
+        }
+    }
+
+    private static ServerPlayer hunterInDuct(ServerPlayer survivor, Round round, MinecraftServer server) {
+        if (!survivorVentCrawl(survivor)) return null;
+        var origin = DuctCrawl.occupiedDuct(survivor);
+        if (origin == null) return null;
+        var level = (ServerLevel) survivor.m_9236_();
+        var ducts = VentNetwork.nearbyDucts(level, origin, 3);
+        ServerPlayer closest = null;
+        int closestDistance = 4;
+        for (var hunter : online(server)) {
+            if (hunter.m_9236_() != level || !isHunterVersusSurvivor(round, hunter, survivor)
+                    || !active(round, hunter.m_20148_()) || !hunter.m_6084_()) continue;
+            int distance = ducts.getOrDefault(hunter.m_20183_(), 4);
+            if (distance >= closestDistance || !Ventilation.inside(hunter)) continue;
+            closest = hunter;
+            closestDistance = distance;
+        }
+        return closest;
     }
 
     private static boolean receivesDuty(ServerPlayer player, Round round, long now) {
@@ -2080,7 +2922,9 @@ public final class Lockdown {
         for (ServerPlayer player : online(server)) {
             UUID id = player.m_20148_();
             if (!active(round, id)) continue;
-            if (round.roles.get(id).hunter) {
+            Role role = round.roles.get(id);
+            if (role == Role.MIMIC) continue;
+            if (role.hunter) {
                 hunters.add(player);
                 if (round.vitals.get(id).camouflage != 0) concealed.add(id);
             } else {
@@ -2088,8 +2932,13 @@ public final class Lockdown {
             }
         }
         for (ServerPlayer survivor : survivors) {
-            round.vitals.get(survivor.m_20148_()).adrenaline.observe(
-                    survivor, hunters, concealed, survivor.m_9236_().m_46467_());
+            UUID id = survivor.m_20148_();
+            long now = survivor.m_9236_().m_46467_();
+            var noticed = round.vitals.get(id).adrenaline.observe(survivor, hunters, concealed, now);
+            for (UUID hunter : noticed) {
+                if (round.roles.get(hunter) == Role.POSSESSED)
+                    round.vitals.get(hunter).hunt.startBloodChase(id, now);
+            }
         }
     }
 
@@ -2116,11 +2965,22 @@ public final class Lockdown {
         }
     }
 
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void restrictHeldItems(PlayerInteractEvent.RightClickItem event) {
+        if (event.getEntity() instanceof ServerPlayer player && restrictedHunter(player)) {
+            event.setCanceled(true);
+        }
+    }
+
     @SubscribeEvent
     public void restrictIntoxicatedItems(LivingEntityUseItemEvent.Start event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Vitals vitals = activeVitals(player);
         if (vitals == null) return;
+        if (restrictedHunter(player)) {
+            event.setCanceled(true);
+            return;
+        }
         UseAnim use = event.getItem().m_41780_();
         if ((use == UseAnim.EAT || use == UseAnim.DRINK)
                 && intoxicated(player,vitals.combat,player.m_9236_().m_46467_())) event.setCanceled(true);
@@ -2154,6 +3014,7 @@ public final class Lockdown {
                 || player.m_20161_() || event.getUseBlock() == net.minecraftforge.eventbus.api.Event.Result.DENY) return;
         Vitals vitals = activeVitals(player);
         if (vitals == null) return;
+        if (restrictedHunter(player)) return;
         var container = event.getLevel().m_7702_(event.getPos());
         if (!(container instanceof ChestBlockEntity || container instanceof BarrelBlockEntity
                 || container instanceof ShulkerBoxBlockEntity)) return;
@@ -2184,11 +3045,17 @@ public final class Lockdown {
 
     static void objectiveCompleted(ServerPlayer player, RoundPoints.Task task) {
         UUID id = player.m_20148_();
-        round(player).tasks.merge(id, 1, Integer::sum);
+        var round = round(player);
+        round.report.task(id, task);
+        RoundExtras.task(player.m_20194_(), round, id, task);
         award(player.m_20194_(), id, task.points, task.label);
     }
 
     private static void award(MinecraftServer server, UUID id, int points, String label) {
+        var round = games(server).of(id);
+        points = round.rules.reward(points);
+        if (points <= 0) return;
+        round.report.award(id, points);
         WorldStats.get(server).addPoints(id, points);
         ServerPlayer player = find(server, id);
         if (player != null) {
@@ -2199,10 +3066,11 @@ public final class Lockdown {
 
     static double labCardBonus(ServerPlayer player, int elapsedTicks) {
         return round(player).roles.get(player.m_20148_()) == Role.LAB_ASSISTANT
-                ? cardChance(true, elapsedTicks) * 100 : 0;
+                ? cardChance(true, elapsedTicks / round(player).rules.pace()) * 100 : 0;
     }
 
     static boolean storeRoundItem(ServerPlayer player, ItemStack stack) {
+        if (restrictedHunter(player) || RoundItems.isKnife(stack) && !round(player).knives()) return false;
         var inventory = player.m_150109_();
         for (int i = 0; i < HOTBAR_SLOTS && !stack.m_41619_(); i++) {
             ItemStack existing = inventory.m_8020_(i);
@@ -2228,14 +3096,16 @@ public final class Lockdown {
     private static void rollCard(ServerPlayer player) {
         Round round = round(player);
         Role role = round.roles.get(player.m_20148_());
-        if (role == null || role.hunter || ThreadLocalRandom.current().nextDouble() >=
-                cardChance(role == Role.LAB_ASSISTANT, round.duration-round.ticks)) return;
+        double roll = ThreadLocalRandom.current().nextDouble();
+        if (role == null || !role.canUseSurvivorItems() || roll >=
+                cardChance(role == Role.LAB_ASSISTANT, (round.duration-round.ticks) / round.rules.pace())) return;
         AccessZone[] zones = AccessZone.values();
         AccessZone zone = zones[ThreadLocalRandom.current().nextInt(zones.length)];
         int slot = availableHotbarSlot(player);
         if (slot < 0) return;
         player.m_150109_().m_6836_(slot, RoundItems.accessCard(zone));
         player.m_150109_().m_6596_();
+        if (role == Role.LAB_ASSISTANT && roll >= cardChance(false, 0)) RoundExtras.event(player, "lab_card");
         tell(player, "Найдена карта: " + zone.label + ".");
     }
 
@@ -2245,6 +3115,7 @@ public final class Lockdown {
         MinecraftServer server = event.getServer();
         B01Map.atmosphere(server.m_129783_());
         Intercom.tick(server);
+        if (server.m_129921_() % 20 == 0) WorldStats.get(server).retry();
         var games = games(server);
         for (Round round : games.all()) tickRound(server, round);
         games.prune();
@@ -2286,7 +3157,13 @@ public final class Lockdown {
         if (round.phase == Phase.WRAP_UP) return;
 
         int elapsed = round.duration - round.ticks;
-        if (elapsed % 20 == 0 && !hasEscapeRoute(server, round, elapsed)) {
+        if (elapsed == RoleTitle.TASK_AT) {
+            round.roles.forEach((id, role) -> {
+                ServerPlayer player = find(server, id);
+                if (player != null && active(round, id)) RoleTitle.show(player, role, true);
+            });
+        }
+        if (!round.practice && elapsed % 20 == 0 && !hasEscapeRoute(server, round, elapsed)) {
             conclude(server, round, round.escaped.isEmpty(), "Все пути эвакуации закрыты. ");
             return;
         }
@@ -2297,12 +3174,13 @@ public final class Lockdown {
                 player.m_6858_(false);
             }
         }
+        round.hunt.tick(server, round);
         round.generators.tick(server.m_129783_());
         updateLunges(server, round);
+        tickMelodies(server, round);
         updatePhysicalState(server, round);
-        updateStalkers(server, round);
         updateGrabs(server, round);
-        int finalTicks = Math.min(120 * 20, Math.max(20, round.duration / 4));
+        int finalTicks = Math.min(120 * 20 * round.rules.pace(), Math.max(20, round.duration / 4));
         if (round.phase == Phase.RUNNING && round.ticks <= finalTicks) {
             round.phase = Phase.FINAL;
             broadcast(server, round, "Тревога: газ распространяется. Найдите выход!");
@@ -2315,17 +3193,21 @@ public final class Lockdown {
     public void death(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             Round round = round(player);
-            if (inCombat(round) && active(round, player.m_20148_())) eliminate(player, round, event.getSource().m_7639_());
+            if (inCombat(round) && active(round, player.m_20148_())) {
+                eliminate(player, round, event.getSource().m_7639_(), event.getSource());
+            }
         }
     }
     @SubscribeEvent
     public void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         MinecraftServer server = player.m_20194_();
+        WorldStats.get(server).disconnect(player.m_20148_());
         Round round = round(player);
         UUID id = player.m_20148_();
         var vitals = round.vitals.get(id);
         if (vitals != null) {
+            vitals.vent.clear(player);
             setCamouflage(server, id, vitals, 0);
             Stamina.clearEffects(player);
             CombatState.clear(player);
@@ -2334,6 +3216,9 @@ public final class Lockdown {
         }
         round.devices.interrupt(player);
         round.lobbyOnRespawn.remove(id);
+        round.spectators.remove(id);
+        round.watching.remove(id);
+        stopWatching(server, round, id);
         AccessControl.clearSelection(player);
         Intercom.clear(player);
         round.room.forgetChatRate(player);
@@ -2350,7 +3235,9 @@ public final class Lockdown {
             var mode = round.previousModes.remove(id);
             if (mode != null) player.m_143403_(mode);
         }
-        if (round.phase == Phase.LOBBY) {
+        if (round.practice && round.roles.containsKey(id)) {
+            finish(server, round, "");
+        } else if (round.phase == Phase.LOBBY) {
             if (round.transformed.remove(id)) reset(player);
             round.roles.remove(id);
         } else if (round.phase == Phase.COUNTDOWN && round.roles.containsKey(id)) {
@@ -2371,7 +3258,7 @@ public final class Lockdown {
             UUID id = player.m_20148_();
             HealthSync.hide(player);
             if (round.phase != Phase.LOBBY && round.eliminated.contains(id)) {
-                spectate(player, round);
+                spectate(player, round, false);
             } else if (round.lobbyOnRespawn.remove(id)) {
                 TestArena.lobby(player);
             } else {
@@ -2383,6 +3270,8 @@ public final class Lockdown {
     @SubscribeEvent
     public void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ArenaLights.sync(player);
+        WorldStats.get(player.m_20194_()).connect(player);
         Round round = round(player);
         UUID id = player.m_20148_();
         if (round.pendingReset.remove(id)) reset(player);
@@ -2394,16 +3283,26 @@ public final class Lockdown {
         ArenaSetup setup = ArenaSetup.get(player.m_20194_());
         if (round.phase == Phase.LOBBY && setup.lobby() != null && (setup.training() || AccessControl.get(player.m_20194_().m_129783_()).isB01())) {
             player.m_143403_(GameType.ADVENTURE);
+            if (setup.training()) {
+                // A fresh void world can place the host below the lobby before the first login event.
+                player.m_20334_(0, 0, 0);
+                player.f_19789_ = 0;
+                if (player.m_21223_() <= 0) {
+                    player.f_20919_ = 0;
+                    player.m_21153_(player.m_21233_());
+                }
+            }
             setup.lobby().teleport(player);
         } else if (TestArena.get(player.m_20194_()).ready()) {
             player.m_143403_(GameType.ADVENTURE);
             TestArena.lobby(player);
         }
-        if (round.phase != Phase.LOBBY && round.eliminated.contains(id)) spectate(player, round);
+        if (round.phase != Phase.LOBBY && round.eliminated.contains(id)) spectate(player, round, true);
         HealthSync.hide(player);
         syncProfile(player, round);
         for (var entry : round.vitals.entrySet()) {
             if (entry.getValue().camouflage != 0) HealthSync.camouflage(player, entry.getKey(), entry.getValue().camouflage);
+            if (entry.getValue().disguise != null) HealthSync.disguise(player, entry.getKey(), entry.getValue().disguise);
         }
         round.room.send(player, lobbyLocked(player), "");
     }
@@ -2427,8 +3326,10 @@ public final class Lockdown {
         var level = event.getServer().m_129783_();
         arena.installTrainingExits(level);
         arena.installStandardTraining(level);
+        arena.installInfectionTraining(level);
         ArenaSetup.get(event.getServer()).removeLegacyStations(event.getServer().m_129783_());
         AccessControl.initialize(event.getServer());
+        VentNetwork.install(level);
         AccessControl.closeDoors(event.getServer(), ArenaInstance.BASE);
         FloorLootSpawns.reset(event.getServer(), true, ArenaInstance.BASE);
         if (Boolean.getBoolean("lockdown.testArena")) {
@@ -2456,6 +3357,21 @@ public final class Lockdown {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             return;
+        }
+        if (event.getHand() == InteractionHand.MAIN_HAND && Ventilation.enter(player, level, event.getPos())) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+            return;
+        }
+        if (restrictedHunter(player)) {
+            event.setUseItem(net.minecraftforge.eventbus.api.Event.Result.DENY);
+            var state = level.m_8055_(event.getPos());
+            if (level.m_7702_(event.getPos()) instanceof net.minecraft.world.Container
+                    || state.m_60713_(AccessControl.READER.get())
+                    || state.m_60713_(Intercom.MICROPHONE.get()) || state.m_60713_(Intercom.SPEAKER.get())) {
+                event.setCanceled(true);
+                return;
+            }
         }
         if (event.getHand() == InteractionHand.MAIN_HAND
                 && event.getItemStack().m_41720_() != RoundItems.INTERCOM_MICROPHONE.get()
@@ -2504,24 +3420,79 @@ public final class Lockdown {
             if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, "Откройте дверь картой через считыватель.");
         }
     }
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void blockMelodyInteractions(PlayerInteractEvent event) {
+        if (event instanceof PlayerInteractEvent.EntityInteract interaction && interaction.getEntity() instanceof ServerPlayer helper
+                && interaction.getTarget() instanceof ServerPlayer victim && Hunt.rescue(helper, victim)) {
+            interaction.setCancellationResult(InteractionResult.SUCCESS);
+            interaction.setCanceled(true);
+            return;
+        }
+        if (event.isCancelable() && event.getEntity() instanceof ServerPlayer player && (melodyPlaying(player)
+                || activeVitals(player) != null && activeVitals(player).hunt.disarming)) {
+            event.setCanceled(true);
+        }
+    }
+
     private static boolean blocked(ServerPlayer a,ServerPlayer b){Round r=round(a);if(r!=round(b))return true;if(r.phase==Phase.LOBBY)return r.room.exists() || TestArena.get(a.m_20194_()).ready();UUID x=a.m_20148_(),y=b.m_20148_();if(!r.roles.containsKey(x)&&!r.roles.containsKey(y))return false;if(r.phase==Phase.COUNTDOWN||!active(r,x)||!active(r,y))return true;return r.roles.get(x).hunter==r.roles.get(y).hunter;}
     @SubscribeEvent
     public void attack(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer attacker) || !(event.getTarget() instanceof ServerPlayer target)) return;
+        if (!(event.getEntity() instanceof ServerPlayer attacker)) return;
+        if (melodyPlaying(attacker)) {
+            event.setCanceled(true);
+            return;
+        }
+        var held = attacker.m_21205_();
+        if (held.m_41720_() == RoundItems.MEDIC_SYRINGE.get()) {
+            event.setCanceled(true);
+            if (event.getTarget() instanceof ServerPlayer patient) {
+                startMedicInjection(attacker, patient, InteractionHand.MAIN_HAND);
+            }
+            return;
+        }
+        if (!(event.getTarget() instanceof ServerPlayer target)) return;
         Round round = round(attacker);
-        if (RoundItems.isBaton(attacker.m_21205_())) {
+        if (restrictedHunter(attacker) && !held.m_41619_()) {
+            event.setCanceled(true);
+            return;
+        }
+        if (RoundItems.isKnife(held)) {
+            event.setCanceled(true);
+            if (round.knives() && inCombat(round) && !blocked(attacker, target)
+                    && attacksHunter(round, attacker, target) && !abilitiesLocked(attacker)
+                    && takeSegment(target, round, attacker.m_269291_().m_269075_(attacker), attacker, true)) {
+                RoundItems.spendKnifeHit(held);
+                attacker.m_150109_().m_6596_();
+                if (held.m_41619_()) tell(attacker, "Нож сломался.");
+            }
+            return;
+        }
+        if (RoundItems.isBaton(held)) {
             event.setCanceled(true);
             if (!blocked(attacker,target)) batonAttack(attacker,target,round);
             return;
         }
         if (blocked(attacker, target) || (inCombat(round) && (isHunterVersusSurvivor(round, attacker, target)
-                || (attacksHunter(round, attacker, target) && !holdsSword(attacker))))) {
+                || (attacksHunter(round, attacker, target) && (round.rules.infection() || !holdsSword(attacker)))))) {
             event.setCanceled(true);
         }
     }
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void restrictEntityItems(PlayerInteractEvent.EntityInteractSpecific event) {
+        if (event.getEntity() instanceof ServerPlayer player && restrictedHunter(player)
+                && (event.getTarget() instanceof ItemEntity || !event.getItemStack().m_41619_())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void openLoot(PlayerInteractEvent.EntityInteract event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || event.getHand() != InteractionHand.MAIN_HAND) return;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (restrictedHunter(player) && (event.getTarget() instanceof ItemEntity || !event.getItemStack().m_41619_())) {
+            event.setCanceled(true);
+            return;
+        }
+        if (event.getHand() != InteractionHand.MAIN_HAND) return;
         if (event.getTarget() instanceof FloorLoot loot && editing(player) && MapTools.isTool(player.m_21205_())) {
             var tool = MapTools.selected(player.m_21205_());
             if (tool == MapTools.Tool.LOOT) {
@@ -2534,31 +3505,41 @@ public final class Lockdown {
             event.setCanceled(true);
             return;
         }
-        if (event.getTarget() instanceof ItemEntity loot && (loot instanceof FloorLoot || manualPickup(player))) {
+        if (event.getTarget() instanceof ItemEntity loot && (loot instanceof FloorLoot || manualPickup(player, loot))) {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             Vitals vitals = activeVitals(player);
-            if (!loot.m_6084_() || loot.m_32063_() || (!editing(player) && vitals == null)) return;
+            if (!loot.m_6084_() || loot.m_32063_() || player.m_5833_()) return;
+            if (vitals == null && (lobbyLocked(player) || inCombat(round(player)))) return;
             ItemStack stack = loot.m_32055_();
             if (stack.m_41619_()) return;
             ItemStack picked = stack.m_41777_();
-            boolean stored = storeRoundItem(player, stack);
+            if (vitals == null) player.m_150109_().m_36054_(stack);
+            else storeRoundItem(player, stack);
             if (picked.m_41613_() == stack.m_41613_()) {
-                tell(player, "Освободите место на панели.");
+                tell(player, vitals == null ? "Освободите место в инвентаре." : "Освободите место на панели.");
                 return;
             }
-            if (stored) loot.m_146870_();
+            if (stack.m_41619_()) loot.m_146870_();
             else loot.m_32045_(stack.m_41777_());
+            var zone = RoundItems.accessZone(picked);
+            if (zone != null && vitals != null) round(player).report.player(player.m_20148_()).activity.add("card:" + zone.name());
             checkPickupBonus(player, loot, picked, vitals);
             tell(player, "Подобрано · " + picked.m_41786_().getString());
             return;
         }
         Round round = round(player);
         LootPuddle puddle = round.puddles.get(event.getTarget().m_19879_());
-        if (puddle == null || !active(round, player.m_20148_())) return;
+        if (puddle == null) return;
         puddle.open(player);
         event.setCancellationResult(InteractionResult.SUCCESS);
         event.setCanceled(true);
+    }
+
+    static boolean canLootPuddle(ServerPlayer player, LootPuddle puddle) {
+        if (activeVitals(player) == null) return false;
+        Round round = round(player);
+        return !round.roles.get(player.m_20148_()).hunter && round.puddles.get(puddle.entityId()) == puddle;
     }
 
     @SubscribeEvent
@@ -2585,6 +3566,8 @@ public final class Lockdown {
                 if (player != null) reset(player);
             }
         }
+        LobbyVoice.stop(server);
+        Intercom.stop(server);
         GAMES.remove(server);
     }
 }

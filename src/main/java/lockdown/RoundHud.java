@@ -1,5 +1,6 @@
 package lockdown;
 
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import java.util.Locale;
 import java.util.HashMap;
@@ -39,7 +40,6 @@ public final class RoundHud {
     private static final int SLOT = 20;
     private static final int SKILL_STEP = SLOT + 4;
     private static final int SKILL_ROW = SLOT + 11;
-    private static final int RIGHT_MOUSE_BUTTON = 1;
     private static int selected;
     private static long nextLocalJump;
     private static final Map<String, ResourceLocation> ICONS = new HashMap<>();
@@ -56,6 +56,11 @@ public final class RoundHud {
         }
     }
 
+    private static boolean restrictView() {
+        var lobby = HealthSync.lobby;
+        return !lobby.editing() && (lobby.locked() || lobby.phase() != Lockdown.Phase.LOBBY);
+    }
+
     @SubscribeEvent
     public static void hideVanilla(RenderGuiOverlayEvent.Pre event) {
         var health = HealthSync.clientHealth();
@@ -69,6 +74,10 @@ public final class RoundHud {
             return;
         }
         if (HealthSync.clientProfile().enabled() && id.equals(ChangedOverlays.DANGER_OVERLAY)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (id.equals(VanillaGuiOverlay.PLAYER_LIST.id()) && restrictView()) {
             event.setCanceled(true);
             return;
         }
@@ -123,7 +132,8 @@ public final class RoundHud {
         var client = Minecraft.m_91087_();
         if (event.getNewScreen() instanceof net.minecraft.client.gui.screens.DeathScreen
                 && HealthSync.lobby.phase() != Lockdown.Phase.LOBBY) {
-            event.setNewScreen(new RoundDeathScreen());
+            if (RoundCinematic.playing()) event.setCanceled(true);
+            else event.setNewScreen(new RoundDeathScreen());
         } else if (event.getNewScreen() instanceof net.minecraft.client.gui.screens.inventory.ContainerScreen chest
                 && !(chest instanceof PuddleScreen) && client.f_91074_ != null
                 && chest.m_96636_().getString().equals(LootPuddle.TITLE)) {
@@ -138,6 +148,10 @@ public final class RoundHud {
         var client = Minecraft.m_91087_();
         if (!HealthSync.clientProfile().enabled() || client.f_91074_ == null || client.f_91080_ != null
                 || client.f_91074_.m_5833_() || event.getScrollDelta() == 0) return;
+        if (DeviceDisplay.scrollValve(event.getScrollDelta())) {
+            event.setCanceled(true);
+            return;
+        }
         var inventory = client.f_91074_.m_150109_();
         int slot = Math.min(inventory.f_35977_, Lockdown.HOTBAR_SLOTS - 1);
         inventory.f_35977_ = Math.floorMod(slot + (event.getScrollDelta() > 0 ? -1 : 1), Lockdown.HOTBAR_SLOTS);
@@ -148,7 +162,19 @@ public final class RoundHud {
     public static void restrictKeys(TickEvent.ClientTickEvent event) {
         var client = Minecraft.m_91087_();
         var player = client.f_91074_;
-        if (player == null || !HealthSync.clientProfile().enabled()) return;
+        if (player == null) return;
+        if (event.phase == TickEvent.Phase.START && restrictView()) {
+            var options = client.f_91066_;
+            while (options.f_92103_.m_90859_()) {
+                // Consume queued perspective changes before Minecraft handles them.
+            }
+            if (options.m_92176_() != CameraType.FIRST_PERSON) {
+                options.m_92157_(CameraType.FIRST_PERSON);
+                client.f_91063_.m_109106_(client.m_91288_());
+                client.f_91060_.m_109826_();
+            }
+        }
+        if (!HealthSync.clientProfile().enabled()) return;
         if (event.phase == TickEvent.Phase.START) {
             var hotbarKeys = client.f_91066_.f_92056_;
             for (int i = Lockdown.HOTBAR_SLOTS; i < hotbarKeys.length; i++) {
@@ -161,7 +187,12 @@ public final class RoundHud {
         GeneratorDisplay.input(client);
         DeviceDisplay.input(client);
         var stamina = HealthSync.clientStamina();
-        if ((stamina.locked() || HealthSync.clientLunging()) && player.m_20142_()) player.m_6858_(false);
+        var hunt = HealthSync.clientHunt();
+        if (!hunt.points().isEmpty()) {
+            var color = new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(1, 1, 1), 1);
+            for (var p : hunt.points()) player.m_9236_().m_7106_(color, p.f_82479_, p.f_82480_ + .08, p.f_82481_, 0, 0, 0);
+        }
+        if ((stamina.locked() || HealthSync.clientLunging() || hunt.locked() || hunt.noSprint()) && player.m_20142_()) player.m_6858_(false);
         if (stamina.stumbling()) player.m_20124_(net.minecraft.world.entity.Pose.SWIMMING);
         var inventory = player.m_150109_();
         if (inventory.f_35977_ >= Lockdown.HOTBAR_SLOTS) inventory.f_35977_ = selected;
@@ -179,7 +210,7 @@ public final class RoundHud {
         } else {
             nextLocalJump = 0;
         }
-        if (HealthSync.clientGenerator().repairing() || HealthSync.clientDevice().active() || HealthSync.clientProfile().hunterWait() > 0 || HealthSync.clientLunging() || stamina.abilitiesLocked() || stamina.stumbling()
+        if (HealthSync.clientHunt().locked() || HealthSync.clientGenerator().repairing() || HealthSync.clientDevice().active() || HealthSync.clientProfile().hunterWait() > 0 || HealthSync.clientLunging() || stamina.abilitiesLocked() || stamina.stumbling()
                 || (stamina.maximum() > 0 && RoundStatus.stunned(event.getEntity()))) {
             input.f_108566_ = 0;
             input.f_108567_ = 0;
@@ -196,6 +227,11 @@ public final class RoundHud {
 
     @SubscribeEvent
     public static void blockInvalidAttack(InputEvent.InteractionKeyMappingTriggered event) {
+        if (MelodyClient.active() && (event.isAttack() || event.isUseItem())) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            return;
+        }
         if (!event.isAttack()) return;
         var client = Minecraft.m_91087_();
         boolean aimingAtItem = client.f_91077_ instanceof EntityHitResult hit && hit.m_82443_() instanceof ItemEntity;
@@ -208,28 +244,28 @@ public final class RoundHud {
 
     @SubscribeEvent
     public static void handleLootClick(PlayerInteractEvent.EntityInteract event) {
-        if (event.getLevel().f_46443_ && event.getTarget() instanceof ItemEntity item && isManualLoot(item)) {
+        if (event.getLevel().f_46443_ && event.getTarget() instanceof ItemEntity && canTargetLoot()) {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
         }
     }
 
-    private static boolean isManualLoot(ItemEntity item) {
-        return HealthSync.clientHealth().maximum() > 0
-                || HealthSync.lobby.editing() && item instanceof FloorLoot;
+    public static boolean canTargetLoot() {
+        var profile = HealthSync.clientProfile();
+        return !HealthSync.lobby.locked()
+                && (!profile.team().equals("Образец") || profile.role().equals("Мимик"));
     }
 
     private static void renderLootHint(Minecraft client, GuiGraphics graphics, int width, int height) {
         if (client.f_91080_ != null || client.f_91074_.m_5833_()
                 || !(client.f_91077_ instanceof EntityHitResult hit) || !(hit.m_82443_() instanceof ItemEntity item)
-                || !isManualLoot(item) || !item.m_6084_()) return;
+                || !canTargetLoot() || !item.m_6084_()) return;
         ItemStack stack = item.m_32055_();
         if (stack.m_41619_()) return;
 
         var font = client.f_91062_;
         String name = font.m_92834_(stack.m_41786_().getString(), width - 18);
-        String hint = client.f_91066_.f_92095_.m_90830_(RIGHT_MOUSE_BUTTON)
-                ? "ПКМ — подобрать" : client.f_91066_.f_92095_.m_90863_().getString() + " — подобрать";
+        String hint = BindingLabel.of(client.f_91066_.f_92095_) + " — подобрать";
         int nameWidth = font.m_92895_(name);
         int hintWidth = font.m_92895_(hint);
         int x = width / 2;
@@ -243,13 +279,14 @@ public final class RoundHud {
 
     @SubscribeEvent
     public static void hideName(RenderNameTagEvent event) {
-        if (StalkerVisual.opacity(event.getEntity()) < 1.0F) event.setResult(Event.Result.DENY);
+        if (event.getEntity() instanceof net.minecraft.world.entity.LivingEntity subject && ProfilePose.showing(subject)
+                || StalkerVisual.opacity(event.getEntity()) < 1.0F) event.setResult(Event.Result.DENY);
     }
 
     private static int healthTop(int width, int height, HealthSync.HudHealth health) {
         int barWidth = 19 + health.maximum() * 11;
         int hotbarX = Math.max(MARGIN, width - MARGIN - Lockdown.HOTBAR_SLOTS * SLOT);
-        return height - MARGIN - 14 - (hotbarX < Math.max(barWidth, 72) + MARGIN + 4 ? SLOT + 3 : 0);
+        return height - MARGIN - 17 - (hotbarX < Math.max(barWidth, 72) + MARGIN + 4 ? SLOT + 3 : 0);
     }
 
     public static int microphonePosition(int original, int width, int height) {
@@ -266,7 +303,7 @@ public final class RoundHud {
         var profile = HealthSync.clientProfile();
         if (player == null || client.f_91066_.f_92062_) return;
         if (HealthSync.lobby.editing()) {
-            String key = LobbyClient.MENU.m_90863_().getString();
+            String key = BindingLabel.of(LobbyClient.MENU);
             String hint = "Строительство · " + key + " — в лобби";
             if (MapTools.isToolkit(player.m_21205_())) {
                 var tool = MapTools.selected(player.m_21205_());
@@ -278,7 +315,10 @@ public final class RoundHud {
             if (!MapTools.isTool(player.m_21205_())) renderLootHint(client, graphics, width, height);
             return;
         }
-        if (!profile.enabled()) return;
+        if (!profile.enabled()) {
+            renderLootHint(client, graphics, width, height);
+            return;
+        }
 
         int closest = HealthSync.clientHunter().closest();
         boolean showGenerators = profile.generators() >= 0 && health.maximum() > 0;
@@ -320,9 +360,11 @@ public final class RoundHud {
         if (health.maximum() > 0) {
             int segmentWidth = 9;
             int segmentGap = 2;
-            int barWidth = 19 + health.maximum() * (segmentWidth + segmentGap);
+            boolean separateShield = health.maxShield() > 0 && !profile.icon().equals("guard");
+            int extra = health.temporary() + (separateShield ? health.maxShield() : 0);
+            int barWidth = 19 + (health.maximum() + extra) * (segmentWidth + segmentGap);
             int y = healthTop(width, height, health);
-            int staminaWidth = 72;
+            int staminaWidth = Math.max(72, barWidth + 2);
 
             renderAbility(client, graphics, profile, MARGIN - 2, y - 23);
             graphics.m_280509_(MARGIN - 2, y, MARGIN + barWidth, y + 14, 0x66000000);
@@ -331,13 +373,25 @@ public final class RoundHud {
             for (int i = 0; i < health.maximum(); i++) {
                 int x = MARGIN + 16 + i * (segmentWidth + segmentGap);
                 boolean unstable = i < health.current() && i >= health.current()-health.unstable();
-                int ink = i >= health.current() ? 0xff454545 : health.shield() > 0 && i == health.current() - 1 ? 0xff858585 : unstable ? 0xffababab : WHITE;
+                int ink = i >= health.current() ? 0xff454545 : !separateShield && health.shield() > 0 && i == health.current() - 1 ? 0xff858585 : unstable ? 0xffababab : WHITE;
                 graphics.m_280509_(x, y + 6, x + segmentWidth, y + 9, ink);
                 if (unstable) {
                     graphics.m_280509_(x+5,y+6,x+6,y+7,0xff454545);
                     graphics.m_280509_(x+4,y+7,x+5,y+8,0xff3f454a);
                     graphics.m_280509_(x+5,y+8,x+6,y+9,0xff3f454a);
                 }
+            }
+            int extraX = MARGIN + 16 + health.maximum() * (segmentWidth + segmentGap);
+            for (int i = 0; separateShield && i < health.maxShield(); i++) {
+                graphics.m_280509_(extraX, y + 6, extraX + segmentWidth, y + 9,
+                        health.shield() > i ? 0xff858585 : 0xff454545);
+                extraX += segmentWidth + segmentGap;
+            }
+            if (health.temporary() > 0) {
+                graphics.m_280509_(extraX, y + 6, extraX + segmentWidth, y + 9, 0xffababab);
+                graphics.m_280509_(extraX + 5, y + 6, extraX + 6, y + 7, 0xff454545);
+                graphics.m_280509_(extraX + 4, y + 7, extraX + 5, y + 8, 0xff454545);
+                graphics.m_280509_(extraX + 5, y + 8, extraX + 6, y + 9, 0xff454545);
             }
             renderStamina(client, graphics, MARGIN - 2, y + 15, staminaWidth);
             renderCombatLabels(client,graphics);
@@ -346,7 +400,9 @@ public final class RoundHud {
         if (player.m_5833_()) return;
         if (HealthSync.clientDevice().active()) DeviceDisplay.render(client, graphics, width, height);
         else GeneratorDisplay.render(client, graphics, width, height);
-        renderLootHint(client, graphics, width, height);
+        if (health.maximum() > 0) drawHuntInfo(client, graphics, width, height, profile.icon());
+        if (!MelodyClient.active()) renderLootHint(client, graphics, width, height);
+        if (profile.icon().equals("melody") && health.maximum() > 0) MelodyClient.draw(client, graphics, width, height);
         int hotbarY = height - MARGIN - SLOT;
         var inventory = player.m_150109_();
         for (int slot = 0; slot < Lockdown.HOTBAR_SLOTS; slot++) {
@@ -360,7 +416,7 @@ public final class RoundHud {
         int bottom = HealthSync.clientGenerator().repairing() || HealthSync.clientDevice().active()
                 ? height / 2 - 36 : height - 58;
         if (y + 14 > bottom) return;
-        String key = client.f_91066_.f_92092_.m_90863_().getString();
+        String key = BindingLabel.of(client.f_91066_.f_92092_);
         exitLine(client, graphics, width, y, key + " · Требования выходов", 0xffbfbfbf);
         y += 15;
         for (var exit : exits) {
@@ -370,13 +426,14 @@ public final class RoundHud {
             y += 15;
         }
         for (var exit : exits) {
-            if (!exit.near() || exit.ready()) continue;
+            if (!exit.near() || exit.ready() && exit.requirements().stream().noneMatch(ExitStatus.Requirement::damaged)) continue;
             if (y + 14 > bottom) break;
             exitLine(client, graphics, width, y, exit.name() + " · " + exit.state(), WHITE);
             y += 15;
             for (var requirement : exit.requirements()) {
                 if (y + 14 > bottom) break;
-                exitLine(client, graphics, width, y, requirement.text(), requirement.done() ? WHITE : 0xffbfbfbf);
+                exitLine(client, graphics, width, y, requirement.text(),
+                        requirement.damaged() ? 0xffff5454 : requirement.done() ? WHITE : 0xffbfbfbf);
                 y += 15;
             }
         }
@@ -423,7 +480,7 @@ public final class RoundHud {
             combatLabel(client,graphics,y,"Управление инвертировано",WHITE);
             y += 14;
         }
-        if (state.crawling()) combatLabel(client,graphics,y,"Ползание · "+LobbyClient.CRAWL.m_90863_().getString(),WHITE);
+        if (state.crawling()) combatLabel(client,graphics,y,"Ползание · "+BindingLabel.of(LobbyClient.CRAWL),WHITE);
     }
 
     private static void combatLabel(Minecraft client,GuiGraphics graphics,int y,String label,int color) {
@@ -463,11 +520,11 @@ public final class RoundHud {
         if (stamina.maximum() == 0) return;
         int reserve = width * stamina.remaining() / stamina.maximum();
         int fatigue = width * stamina.fatigue() / Stamina.MAX_FATIGUE;
-        graphics.m_280509_(x, y + 2, x + width, y + 6, 0x8c303030);
-        graphics.m_280509_(x, y + 2, x + reserve, y + 6, stamina.locked() ? 0xff555555 : 0xff969696);
+        graphics.m_280509_(x, y + 2, x + width, y + 8, 0xdd202020);
+        graphics.m_280509_(x, y + 2, x + reserve, y + 8, stamina.locked() ? 0xff818181 : 0xffdedede);
         if (fatigue > 0) {
             graphics.m_280509_(x, y, x + fatigue, y + 2,
-                    stamina.fatigue() == Stamina.MAX_FATIGUE ? 0xffacacac : 0xff696969);
+                    stamina.fatigue() == Stamina.MAX_FATIGUE ? WHITE : 0xffa6a6a6);
         }
         if (stamina.adrenaline() > 0) {
             graphics.m_280056_(client.f_91062_, stamina.adrenaline() == 2 ? "↑×2" : "↑",
@@ -477,6 +534,32 @@ public final class RoundHud {
 
     private static void renderAbility(Minecraft client, GuiGraphics graphics, HealthSync.Profile profile, int x, int y) {
         if (profile.icon().isEmpty()) return;
+        var role = ClassSkills.role(profile.icon());
+        if (role == Lockdown.Role.CURSED) return;
+        if (role != null && role.specialist()) {
+            renderSkills(client, graphics, role, x, y);
+            return;
+        }
+        if (profile.icon().equals("melody")) {
+            var song = MelodyClient.state();
+            drawAbilitySlot(client, graphics, "melody", LobbyClient.SURVIVOR_ABILITY, x, y,
+                    song.cooldown(), song.active());
+            if (!song.active()) {
+                graphics.m_280488_(client.f_91062_, BindingLabel.of(LobbyClient.MELODY_SETUP) + " · трек",
+                        x + SKILL_STEP + 1, y + 6, WHITE);
+            }
+            return;
+        }
+        if (profile.icon().equals("medic")) {
+            var medic = HealthSync.clientMedic();
+            drawAbilitySlot(client, graphics, "medic", LobbyClient.MEDIC_SYRINGE, x, y, medic.syringe(), medic.drawn());
+            drawAbilitySlot(client, graphics, "medic_veil", LobbyClient.MEDIC_VEIL, x + SKILL_STEP, y,
+                    medic.veil(), medic.charge() > 0);
+            if (medic.charge() > 0) {
+                graphics.m_280488_(client.f_91062_, medic.charge() + "%", x + 2 * SKILL_STEP + 1, y + 6, WHITE);
+            }
+            return;
+        }
         var variant = ProcessTransfur.getPlayerTransfurVariant(client.f_91074_);
         var grab = ChangedAbilities.GRAB_ENTITY_ABILITY.get();
         int cooldown = profile.cooldown();
@@ -488,20 +571,33 @@ public final class RoundHud {
             var selected = variant.selectedAbility;
             var hud = HealthSync.clientHunter();
             int upper = y - SKILL_ROW;
-            int offset = SKILL_STEP / 2;
-            drawAbilitySlot(client, graphics, profile.icon(), LobbyClient.SURVIVOR_ABILITY, x, upper, cooldown,
+            boolean mimic = profile.role().equals("Мимик");
+            int upperX = x + SKILL_STEP / 2;
+            int lowerX = x;
+            drawAbilitySlot(client, graphics, profile.icon(), LobbyClient.SURVIVOR_ABILITY, upperX, upper, cooldown,
                     selected != grab && selected != strike && selected != scent && selected != passage);
-            drawAbilitySlot(client, graphics, "hunter_grab", LobbyClient.HUNTER_GRAB, x + SKILL_STEP, upper,
+            drawAbilitySlot(client, graphics, "hunter_grab", LobbyClient.HUNTER_GRAB, upperX + SKILL_STEP, upper,
                     hud.grab(), selected == grab);
-            drawAbilitySlot(client, graphics, "hunter_strike", LobbyClient.HUNTER_STRIKE, x + 2 * SKILL_STEP, upper,
+            drawAbilitySlot(client, graphics, "hunter_strike", LobbyClient.HUNTER_STRIKE, upperX + 2 * SKILL_STEP, upper,
                     hud.strike(), selected == strike);
-            drawAbilitySlot(client, graphics, "hunter_scent", LobbyClient.HUNTER_SCENT, x + offset, y,
+            drawAbilitySlot(client, graphics, "hunter_scent", LobbyClient.HUNTER_SCENT, lowerX, y,
                     hud.scent(), selected == scent);
-            drawAbilitySlot(client, graphics, "hunter_passage", LobbyClient.HUNTER_PASSAGE, x + SKILL_STEP + offset, y,
+            drawAbilitySlot(client, graphics, "hunter_passage", LobbyClient.HUNTER_PASSAGE, lowerX + SKILL_STEP, y,
                     hud.passage(), selected == passage);
+            drawAbilitySlot(client, graphics, "hunter_soften", LobbyClient.HUNTER_SOFTEN,
+                    lowerX + 2 * SKILL_STEP, y, hud.ventCooldown(), hud.softened());
+            if (mimic) drawAbilitySlot(client, graphics, "hunter_shard", LobbyClient.MIMIC_SHARD,
+                    lowerX + 3 * SKILL_STEP, y, hud.shard(), false);
+            if (hud.travel() > 0 || hud.ventCooldown() > 0) {
+                String time = hud.travel() > 0 ? "До прибытия · " + hud.travel() + " с"
+                        : "До перехода · " + hud.ventCooldown() + " с";
+                int textY = upper - 24;
+                graphics.m_280509_(x, textY - 2, x + client.f_91062_.m_92895_(time) + 6, textY + 10, 0xbc090909);
+                graphics.m_280488_(client.f_91062_, time, x + 3, textY, WHITE);
+            }
             if (RoundStatus.stunned(client.f_91074_) || HealthSync.clientStamina().abilitiesLocked()) {
                 String hint = RoundStatus.stunned(client.f_91074_) ? "Оглушение" : "Отдышка";
-                graphics.m_280488_(client.f_91062_, hint, x + 3 * SKILL_STEP, y + 6, WHITE);
+                graphics.m_280488_(client.f_91062_, hint, x + (mimic ? 4 : 3) * SKILL_STEP, y + 6, WHITE);
             }
             return;
         } else {
@@ -509,22 +605,104 @@ public final class RoundHud {
         }
 
         int textX = x + SKILL_STEP + 1;
-        String key = binding.m_90863_().getString();
+        String key = BindingLabel.of(binding);
         String hint = RoundStatus.stunned(client.f_91074_) ? "Оглушение"
                 : HealthSync.clientStamina().abilitiesLocked() ? "Отдышка"
                 : cooldown > 0 ? cooldown + " с" : key;
         graphics.m_280488_(client.f_91062_, hint, textX, y + 6, WHITE);
     }
 
+    private static void renderSkills(Minecraft client, GuiGraphics graphics, Lockdown.Role role, int x, int y) {
+        var state = HealthSync.clientHunt();
+        var hud = HealthSync.clientHunter();
+        int top = role.hunter ? y - SKILL_ROW : y;
+        int upperX = role.hunter ? x + SKILL_STEP / 2 : x;
+        for (var skill : ClassSkills.forRole(role)) {
+            int px = switch (skill.index()) {
+                case 1 -> upperX + 3 * SKILL_STEP;
+                case 2 -> x + (role == Lockdown.Role.POSSESSED ? 0 : 3 * SKILL_STEP);
+                default -> upperX;
+            };
+            int cd = state.cooldown(skill.index());
+            int py = skill.index() == 2 ? y : top;
+            drawAbilitySlot(client, graphics, skill.icon(), LobbyClient.SKILLS.get(skill), px, py, cd, false);
+            if (skill.cost() > 0) drawBloodCost(client, graphics, px, py, skill.cost(), state.blood() >= skill.cost());
+        }
+        if (!role.hunter) return;
+        drawAbilitySlot(client, graphics, "hunter_grab", LobbyClient.HUNTER_GRAB, upperX + SKILL_STEP, top, hud.grab(), false);
+        drawAbilitySlot(client, graphics, "hunter_strike", LobbyClient.HUNTER_STRIKE, upperX + 2 * SKILL_STEP, top, hud.strike(), false);
+        if (role != Lockdown.Role.POSSESSED)
+            drawAbilitySlot(client, graphics, "hunter_scent", LobbyClient.HUNTER_SCENT, x, y, hud.scent(), false);
+        drawAbilitySlot(client, graphics, "hunter_passage", LobbyClient.HUNTER_PASSAGE, x + SKILL_STEP, y, hud.passage(), false);
+        drawAbilitySlot(client, graphics, "hunter_soften", LobbyClient.HUNTER_SOFTEN, x + 2 * SKILL_STEP, y, hud.ventCooldown(), hud.softened());
+        if (hud.travel() > 0 || hud.ventCooldown() > 0) {
+            String time = hud.travel() > 0 ? "До прибытия · " + hud.travel() + " с" : "До перехода · " + hud.ventCooldown() + " с";
+            graphics.m_280488_(client.f_91062_, time, x + 3, top - 35, WHITE);
+        }
+    }
+
+    private static void drawHuntInfo(Minecraft client, GuiGraphics graphics, int width, int height, String icon) {
+        var state = HealthSync.clientHunt();
+        String hint = state.hint();
+        if (state.locked() && !icon.equals("possessed")) hint = "Ловушка · Союзник может освободить";
+        if (state.noSprint()) hint = "Бег заблокирован";
+        int capacity = icon.equals("possessed") ? 5 : icon.equals("trapper") ? 3 : 0;
+        if (capacity > 0 || !hint.isEmpty()) {
+            int x = MARGIN - 2;
+            int y = healthTop(width, height, HealthSync.clientHealth()) - 46
+                    - (HealthSync.clientProfile().team().equals("Образец") ? SKILL_ROW : 0);
+            if (icon.equals("cursed")) y += 14;
+            int cursor = x + 3;
+            if (capacity > 0) {
+                graphics.m_280509_(x, y - 2, x + capacity * 9 + 4, y + 10, 0xbc090909);
+                for (int i = 0; i < capacity; i++)
+                    drawBloodDrop(graphics, cursor + i * 9, y, i < state.blood());
+                cursor += capacity * 9 + 5;
+            }
+            if (!hint.isEmpty()) {
+                graphics.m_280509_(cursor - 3, y - 2, cursor + client.f_91062_.m_92895_(hint) + 3, y + 10, 0xbc090909);
+                graphics.m_280488_(client.f_91062_, hint, cursor, y, WHITE);
+            }
+        }
+        if (!icon.equals("hopper")) return;
+        int x = width / 2 - 25;
+        int y = height / 2 + 13;
+        int needed = 25 - HealthSync.clientStamina().remaining();
+        int ink = needed > 0 ? 0xff777777 : WHITE;
+        graphics.m_280509_(x, y, x + 50, y + 3, 0x99000000);
+        graphics.m_280509_(x, y, x + state.jump() / 2, y + 3, ink);
+        graphics.m_280488_(client.f_91062_, state.jumps() + "/3", x + 54, y - 3, ink);
+        String label = needed > 0 ? "Нужно ещё " + needed : state.timing() ? "Прыгай" : "";
+        graphics.m_280488_(client.f_91062_, label, width / 2 - client.f_91062_.m_92895_(label) / 2, y + 6, ink);
+    }
+
+    private static void drawBloodDrop(GuiGraphics graphics, int x, int y, boolean filled) {
+        int edge = filled ? 0xffdb5964 : 0xff6b454c;
+        int center = filled ? 0xffa51b36 : 0xff1d1719;
+        graphics.m_280509_(x + 3, y, x + 4, y + 1, edge);
+        graphics.m_280509_(x + 2, y + 1, x + 5, y + 3, edge);
+        graphics.m_280509_(x + 1, y + 3, x + 6, y + 7, edge);
+        graphics.m_280509_(x + 2, y + 7, x + 5, y + 8, edge);
+        graphics.m_280509_(x + 3, y + 2, x + 4, y + 3, center);
+        graphics.m_280509_(x + 2, y + 3, x + 5, y + 7, center);
+        if (filled) graphics.m_280509_(x + 2, y + 4, x + 3, y + 6, 0xfff6969e);
+    }
+
+    private static void drawBloodCost(Minecraft client, GuiGraphics graphics, int x, int y, int cost, boolean affordable) {
+        int left = x + SLOT - 7;
+        graphics.m_280509_(left, y + 1, x + SLOT - 1, y + 7, affordable ? 0xff6e182e : 0xff292329);
+        var pose = graphics.m_280168_();
+        pose.m_85836_();
+        pose.m_85837_(left + 1, y + 1.5, 0);
+        pose.m_85841_(.65f, .65f, 1);
+        graphics.m_280056_(client.f_91062_, Integer.toString(cost), 0, 0, affordable ? WHITE : 0xffaa858f, false);
+        pose.m_85849_();
+    }
+
     private static void drawAbilitySlot(Minecraft client, GuiGraphics graphics, String texture,
             net.minecraft.client.KeyMapping binding, int x, int y, int cooldown, boolean selected) {
         drawAbilityIcon(client, graphics, texture, x, y, selected);
-        String label = switch (binding.m_90865_()) {
-            case "key.mouse.left" -> "ЛКМ";
-            case "key.mouse.right" -> "ПКМ";
-            case "key.mouse.middle" -> "СКМ";
-            default -> binding.m_90863_().getString();
-        };
+        String label = BindingLabel.of(binding);
         label = client.f_91062_.m_92834_(label, SLOT + 2);
         int labelWidth = client.f_91062_.m_92895_(label);
         graphics.m_280488_(client.f_91062_, label, x + (SLOT - labelWidth) / 2, y - 10, WHITE);

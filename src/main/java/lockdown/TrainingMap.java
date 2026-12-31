@@ -13,6 +13,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 final class TrainingMap {
     static final String NAME = "Lockdown · Полигон";
     static final BlockPos LOBBY = new BlockPos(6, 65, -10);
+    static final BlockPos MAX = new BlockPos(72, 70, 52);
     private static final Set<MinecraftServer> pending = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     private final ServerLevel level;
 
@@ -21,8 +22,44 @@ final class TrainingMap {
     }
 
     static void install(MinecraftServer server) {
-        if (!pending.remove(server)) return;
-        new TrainingMap(server.m_129783_()).build();
+        boolean generate = pending.remove(server);
+        if (!generate && NAME.equals(server.m_129910_().m_5462_())) {
+            var root = server.m_129843_(net.minecraft.world.level.storage.LevelResource.f_78182_);
+            generate = java.nio.file.Files.exists(root.resolve("data/lockdown_training_requested"))
+                    && !ArenaSetup.get(server).training();
+        }
+        if (!generate) return;
+        var level = server.m_129783_();
+        new TrainingMap(level).build();
+        level.m_8733_(LOBBY, 0);
+    }
+
+    static ArenaSetup.Point installInfectionRange(ServerLevel level) {
+        var center = new BlockPos(6, 65, 20);
+        for (int dx = -1; dx <= 1; dx++) {
+            var spot = center.m_7918_(dx, 0, 0);
+            if (!FloorLootSpawns.hasSpace(level, spot) || !level.m_8055_(spot.m_7494_()).m_60795_()) {
+                return null;
+            }
+        }
+
+        var marker = ForgeRegistries.BLOCKS.getValue(new ResourceLocation("minecraft", "sea_lantern"));
+        var lime = ForgeRegistries.BLOCKS.getValue(new ResourceLocation("minecraft", "lime_concrete"));
+        for (int dx = -1; dx <= 1; dx++) {
+            var floor = center.m_7918_(dx, -1, 0);
+            if (level.m_8055_(floor).m_60713_(lime)) level.m_7731_(floor, marker.m_49966_(), 3);
+        }
+
+        var loot = FloorLootSpawns.get(level);
+        addTestLoot(level, loot, new BlockPos(6, 65, 23), new ItemStack(RoundItems.STIMULANT.get()));
+        addTestLoot(level, loot, new BlockPos(8, 65, 23), RoundItems.accessCard(AccessZone.WAREHOUSE));
+        fixture(level, new BlockPos(10, 65, 25), StandardObjectives.BOX.get());
+        System.getLogger("Lockdown").log(System.Logger.Level.INFO, "Infection range installed at 6 65 20");
+        return new ArenaSetup.Point(level.m_46472_().m_135782_(), 6.5, 65, 20.5, -90, 0);
+    }
+
+    private static void addTestLoot(ServerLevel level, FloorLootSpawns loot, BlockPos spot, ItemStack stack) {
+        if (!loot.contains(spot)) loot.add(level, spot, stack);
     }
 
     static void installStandardFixtures(ServerLevel level) {
@@ -42,8 +79,9 @@ final class TrainingMap {
     }
 
     static FloorLoot reagent(ServerLevel level, ArenaInstance arena) {
-        BlockPos first = arena.at(new BlockPos(44, 65, 11));
-        BlockPos second = arena.at(new BlockPos(17, 65, 36));
+        boolean rebuilt = ArenaSetup.get(level.m_7654_()).newTrainingLayout();
+        BlockPos first = arena.at(rebuilt ? new BlockPos(65, 65, 9) : new BlockPos(44, 65, 11));
+        BlockPos second = arena.at(rebuilt ? new BlockPos(9, 65, 43) : new BlockPos(17, 65, 36));
         if (level.m_213780_().m_188499_()) {
             var swap = first;
             first = second;
@@ -85,54 +123,97 @@ final class TrainingMap {
     }
 
     private void build() {
-        room(0, -16, 12, -4, "cyan_concrete");
-        room(0, 0, 58, 40, "light_gray_concrete");
-        fill("white_concrete", 1, 64, 1, 57, 64, 7);
-        fill("orange_concrete", 1, 64, 8, 21, 64, 31);
-        fill("red_concrete", 37, 64, 8, 57, 64, 31);
-        fill("blue_concrete", 1, 64, 32, 57, 64, 39);
-        fill("lime_concrete", 4, 64, 18, 8, 64, 22);
-        fill("purple_concrete", 50, 64, 18, 54, 64, 22);
-        for (int z : new int[]{2, 37}) {
-            fill("emerald_block", 28, 64, z - 1, 30, 64, z + 1);
-            fill("sea_lantern", 28, 70, z, 30, 70, z);
+        room(0, -17, 16, -3, "black_concrete");
+        fill("cyan_concrete", 3, 64, -13, 9, 64, -7);
+        fill("sea_lantern", 3, 64, -10, 9, 64, -10);
+        fill("light_gray_concrete", 2, 65, -5, 14, 65, -5);
+
+        room(0, 0, 72, 52, "light_gray_concrete");
+        fill("orange_concrete", 1, 64, 1, 22, 64, 14);
+        fill("white_concrete", 24, 64, 1, 48, 64, 14);
+        fill("yellow_concrete", 50, 64, 1, 71, 64, 14);
+        fill("red_concrete", 1, 64, 16, 22, 64, 36);
+        fill("purple_concrete", 50, 64, 16, 71, 64, 36);
+        fill("blue_concrete", 1, 64, 38, 22, 64, 51);
+        fill("cyan_concrete", 24, 64, 38, 48, 64, 51);
+        fill("black_concrete", 50, 64, 38, 71, 64, 51);
+
+        for (int z : new int[]{15, 37}) {
+            fill("gray_concrete", 1, 65, z, 71, 69, z);
+            for (int x : new int[]{11, 36, 61}) {
+                fill("air", x - 1, 65, z, x + 1, 67, z);
+                fill("sea_lantern", x - 1, 64, z, x + 1, 64, z);
+            }
+            for (int x : new int[]{28, 44}) {
+                fill("air", x, 65, z, x, 65, z);
+                fill("yellow_concrete", x, 64, z - 1, x, 64, z + 1);
+            }
         }
-        for (int x : new int[]{22, 36}) {
-            fill("gray_concrete", x, 65, 9, x, 69, 16);
-            fill("gray_concrete", x, 65, 20, x, 69, 30);
-            fill("gray_concrete", x, 68, 17, x, 69, 19);
-            fill("black_concrete", x - 2, 65, 24, x + 2, 67, 26);
-            fill("air", x - 2, 65, 25, x + 2, 65, 25);
-            fill("yellow_concrete", x - 2, 64, 25, x + 2, 64, 25);
-            fill("sea_lantern", x - 2, 66, 25, x - 2, 66, 25);
-            fill("sea_lantern", x + 2, 66, 25, x + 2, 66, 25);
-            BlockPos door = new BlockPos(x, 66, 18);
+        for (int x : new int[]{23, 49}) {
+            fill("gray_concrete", x, 65, 1, x, 69, 51);
+            for (int z : new int[]{8, 26, 44}) {
+                fill("air", x, 65, z - 1, x, 67, z + 1);
+                fill("sea_lantern", x, 64, z - 1, x, 64, z + 1);
+            }
+            var door = new BlockPos(x, 66, 26);
             if (!AccessControl.placeDoor(level, door, Direction.EAST)) throw new IllegalStateException("Дверь полигона");
-            AccessZone zone = x == 22 ? AccessZone.WAREHOUSE : AccessZone.HOUSING;
-            MapTools.link(level, new BlockPos(x - 1, 66, 16), Direction.WEST, door, zone);
-            MapTools.link(level, new BlockPos(x + 1, 66, 16), Direction.EAST, door, zone);
+            var zone = x == 23 ? AccessZone.HOUSING : AccessZone.DEEP;
+            MapTools.link(level, new BlockPos(x - 1, 66, 24), Direction.WEST, door, zone);
+            MapTools.link(level, new BlockPos(x + 1, 66, 24), Direction.EAST, door, zone);
         }
-        for (int x : new int[]{13, 45}) {
-            for (int z : new int[]{13, 27}) fill("gray_concrete", x, 65, z, x + 1, 67, z + 1);
+
+        for (int x : new int[]{6, 16}) {
+            for (int z : new int[]{6, 10}) fill("brown_concrete", x, 65, z, x + 3, 67, z + 1);
         }
-        for (int x : new int[]{8, 29, 50}) {
-            BlockPos generator = new BlockPos(x, 66, 9);
-            if (!GeneratorObjective.place(level, generator, Direction.SOUTH)) throw new IllegalStateException("Генератор полигона");
+        for (int x : new int[]{28, 44}) {
+            fill("gray_concrete", x, 65, 22, x, 67, 25);
+            fill("gray_concrete", x, 65, 28, x, 67, 31);
+            fill("white_concrete", x - 2, 65, 8, x + 1, 65, 9);
         }
-        fill("black_concrete", 25, 65, 13, 33, 67, 13);
-        fill("black_concrete", 25, 65, 28, 33, 67, 28);
-        fill("yellow_concrete", 1, 64, 5, 57, 64, 5);
-        for (int x = 4; x < 57; x += 5) fill("white_concrete", x, 64, 4, x, 64, 6);
-        for (int x = 7; x <= 51; x += 11) fill("sea_lantern", x, 64, 34, x, 64, 34);
+        for (int z : new int[]{19, 32}) {
+            fill("black_concrete", 8, 65, z, 16, 67, z);
+            fill("gray_concrete", 54, 65, z, 57, 67, z + 1);
+        }
+        fill("lime_concrete", 32, 64, 24, 40, 64, 28);
+        fill("sea_lantern", 35, 64, 26, 37, 64, 26);
+        fill("purple_concrete", 59, 64, 22, 61, 64, 30);
+        for (int x : new int[]{6, 16}) {
+            fixture(level, new BlockPos(x, 65, 42), StandardObjectives.PUMP.get());
+            fixture(level, new BlockPos(x, 65, 47), StandardObjectives.PANEL.get());
+        }
+        for (int x : new int[]{5, 44, 56}) generator(x, 1, Direction.SOUTH);
+        for (int x : new int[]{18, 30, 55}) generator(x, 51, Direction.NORTH);
+        generator(1, 21, Direction.EAST);
+        generator(71, 33, Direction.WEST);
+
+        for (int x : new int[]{11, 36, 61}) {
+            for (int z : new int[]{12, 40}) fixture(level, new BlockPos(x + 3, 65, z), StandardObjectives.BOX.get());
+        }
+        for (int x : new int[]{17, 31, 41, 55}) {
+            for (int z : new int[]{21, 31}) fixture(level, new BlockPos(x, 65, z), StandardObjectives.BOX.get());
+        }
+        var microphone = new BlockPos(36, 65, 18);
+        var west = new BlockPos(12, 65, 17);
+        var east = new BlockPos(63, 65, 17);
+        fixture(level, microphone, Intercom.MICROPHONE.get());
+        fixture(level, west, Intercom.SPEAKER.get());
+        fixture(level, east, Intercom.SPEAKER.get());
+        Intercom.linkTrainingDevices(level, microphone, west, east);
+
         var loot = FloorLootSpawns.get(level);
         var zones = AccessZone.values();
         for (int i = 0; i < zones.length; i++) {
-            loot.add(level, new BlockPos(9 + i * 2, 65, 17), RoundItems.accessCard(zones[i]));
+            loot.add(level, new BlockPos(29 + i * 2, 65, 20), RoundItems.accessCard(zones[i]));
         }
-        loot.add(level, new BlockPos(10, 65, 22), new ItemStack(RoundItems.MED_GEL.get()));
-        loot.add(level, new BlockPos(11, 65, 22), new ItemStack(RoundItems.STIMULANT.get()));
-        loot.add(level, new BlockPos(13, 65, 22), new ItemStack(ForgeRegistries.ITEMS.getValue(
+        loot.add(level, new BlockPos(36, 65, 29), new ItemStack(RoundItems.STIMULANT.get()));
+        loot.add(level, new BlockPos(38, 65, 29), new ItemStack(ForgeRegistries.ITEMS.getValue(
                 new ResourceLocation("minecraft", "iron_sword"))));
         ArenaSetup.get(level.m_7654_()).configureTraining(level);
+    }
+
+    private void generator(int x, int z, Direction facing) {
+        if (!GeneratorObjective.place(level, new BlockPos(x, 66, z), facing)) {
+            throw new IllegalStateException("Генератор полигона " + x + " " + z);
+        }
     }
 }

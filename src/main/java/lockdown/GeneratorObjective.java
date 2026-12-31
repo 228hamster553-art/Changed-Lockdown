@@ -3,6 +3,7 @@ package lockdown;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import lockdown.HealthSync.GeneratorHud;
@@ -29,9 +30,9 @@ final class GeneratorObjective {
     private int required = REQUIRED;
 
     void required(int count) { required = count; }
-    static final int REPAIR_TICKS = 30 * 20;
+    static final int REPAIR_TICKS = DeviceGame.DURATION;
     static final int FAILURE_PERCENT = 15;
-    private static final int FAILURE_DELAY = 80;
+    static final int FAILURE_DELAY = 80;
     private static final BlockPos[] B01 = {
         new BlockPos(106, 93, 42), new BlockPos(90, 84, 48), new BlockPos(173, 75, 90)
     };
@@ -46,28 +47,36 @@ final class GeneratorObjective {
     private static final class Repair {
         final Map<UUID, Integer> work = new LinkedHashMap<>();
         int progress;
+        boolean failed;
+        long silentUntil;
+        boolean autoFix;
         int working;
         int flash;
+    }
+
+    static int checkDelay() {
+        return ThreadLocalRandom.current().nextInt(80, 141);
     }
 
     private static final class Worker {
         final BlockPos center;
         int key;
         boolean reverse;
-        int nextCheck = delay();
+        final int pace;
+        int nextCheck;
         int check;
         int elapsed;
         int target;
         int feedback;
         int feedbackTicks;
+        double fraction;
 
-        Worker(BlockPos center) {
+        Worker(BlockPos center, int pace) {
             this.center = center;
+            this.pace = pace;
+            nextCheck = checkDelay() * pace;
         }
 
-        private static int delay() {
-            return ThreadLocalRandom.current().nextInt(80, 141);
-        }
     }
 
     private static final class Installation extends SavedData {
@@ -168,7 +177,7 @@ final class GeneratorObjective {
         if (complete() || level.m_8055_(center).m_61143_(Generator.POWERED)) return true;
         repairs.computeIfAbsent(center, key -> new Repair());
         workers.compute(player.m_20148_(), (id, current) ->
-                current != null && current.center.equals(center) ? current : new Worker(center));
+                current != null && current.center.equals(center) ? current : new Worker(center, Lockdown.round(player).rules.pace()));
         return true;
     }
 
@@ -183,24 +192,58 @@ final class GeneratorObjective {
         ServerLevel level = player.m_20194_().m_129783_();
         if (player.m_9236_() != level || !near(player, worker.center)) return;
         if (action != DeviceGame.LEFT && action != DeviceGame.RIGHT && action != DeviceGame.CONFIRM) return;
-        int result = action == worker.key ? GeneratorCheck.grade(step, worker.target, worker.elapsed, player.f_8943_) : -1;
+        int result = action == worker.key ? GeneratorCheck.grade(step, worker.target, worker.elapsed / worker.pace, player.f_8943_, engineer(player)) : -1;
         finishCheck(player, worker, result);
+    }
+
+    BlockPos selected(ServerPlayer player) {
+        Worker worker = workers.get(player.m_20148_());
+        if (worker != null) return worker.center;
+        if (!(player.m_19907_(7, 1, false) instanceof BlockHitResult hit)) return null;
+        ServerLevel level = (ServerLevel) player.m_9236_();
+        BlockPos pos = center(level, hit.m_82425_());
+        return pos != null && valid(level, pos) && !level.m_8055_(pos).m_61143_(Generator.POWERED) ? pos : null;
+    }
+
+    List<UUID> workers(BlockPos pos) {
+        return workers.entrySet().stream().filter(entry -> pos.equals(entry.getValue().center))
+                .map(Map.Entry::getKey).toList();
+    }
+
+    boolean bypass(ServerPlayer player, long now) {
+        BlockPos pos = selected(player);
+        if (pos == null) return false;
+        Repair repair = repairs.computeIfAbsent(pos, ignored -> new Repair());
+        repair.silentUntil = now + 240 * Lockdown.round(player).rules.pace();
+        repair.autoFix = true;
+        return true;
+    }
+
+    private static boolean engineer(ServerPlayer player) {
+        return Lockdown.round(player).roles.get(player.m_20148_()) == Lockdown.Role.ENGINEER;
     }
 
     private void finishCheck(ServerPlayer player, Worker worker, int result) {
         ServerLevel level = player.m_20194_().m_129783_();
         Repair repair = repairs.get(worker.center);
         worker.check = 0;
-        worker.nextCheck = Worker.delay();
+        worker.nextCheck = checkDelay() * worker.pace;
+        if (result < 0 && repair.autoFix && level.m_46467_() < repair.silentUntil) {
+            repair.autoFix = false;
+            result = 1;
+        }
         worker.feedback = result;
-        worker.feedbackTicks = 22;
+        worker.feedbackTicks = 22 * worker.pace;
         if (result < 0) {
+            repair.failed = true;
             repair.progress = Math.max(0, repair.progress - REPAIR_TICKS * FAILURE_PERCENT / 100);
-            repair.flash = FAILURE_DELAY;
-            worker.feedbackTicks = FAILURE_DELAY;
-            blockedUntil.put(player.m_20148_(), level.m_46467_() + FAILURE_DELAY);
-            sound(level, worker.center, "entity.generic.explode", 3.0F, 1.5F);
-            Lockdown.generatorNoise(level, worker.center, true);
+            repair.flash = FAILURE_DELAY * worker.pace;
+            worker.feedbackTicks = FAILURE_DELAY * worker.pace;
+            blockedUntil.put(player.m_20148_(), level.m_46467_() + FAILURE_DELAY * worker.pace);
+            if (level.m_46467_() >= repair.silentUntil) {
+                sound(level, worker.center, "entity.generic.explode", 3.0F, 1.5F);
+                Lockdown.generatorNoise(level, worker.center, true);
+            }
         } else if (result == 2) {
             int bonus = Math.min(REPAIR_TICKS - repair.progress, REPAIR_TICKS * 3 / 100);
             repair.progress += bonus;
@@ -237,7 +280,7 @@ final class GeneratorObjective {
             }
             if (worker.feedbackTicks > 0 && --worker.feedbackTicks == 0) worker.feedback = 0;
             if (blockedUntil.getOrDefault(entry.getKey(), 0L) > level.m_46467_()) continue;
-            if (worker.check != 0 && ++worker.elapsed >= GeneratorCheck.TICKS + GeneratorCheck.grace(player.f_8943_)) {
+            if (worker.check != 0 && ++worker.elapsed >= GeneratorCheck.TICKS * worker.pace + GeneratorCheck.grace(player.f_8943_)) {
                 finishCheck(player, worker, -1);
                 continue;
             }
@@ -245,26 +288,34 @@ final class GeneratorObjective {
                 worker.check = ++nextCheckId;
                 worker.elapsed = 0;
                 var random = ThreadLocalRandom.current();
-                worker.target = random.nextInt(8, GeneratorCheck.TICKS - GeneratorCheck.GOOD_TICKS);
+                worker.target = random.nextInt(8, GeneratorCheck.TICKS - (engineer(player) ? 10 : GeneratorCheck.GOOD_TICKS));
                 worker.key = switch (random.nextInt(3)) {
                     case 0 -> DeviceGame.LEFT;
                     case 1 -> DeviceGame.RIGHT;
                     default -> DeviceGame.CONFIRM;
                 };
                 worker.reverse = random.nextBoolean();
-                sound(level, worker.center, "block.note_block.hat", 0.6F, 1.8F);
+                if (level.m_46467_() >= repairs.get(worker.center).silentUntil)
+                    sound(level, worker.center, "block.note_block.hat", 0.6F, 1.8F);
             }
             Repair repair = repairs.get(worker.center);
             repair.working++;
             if (repair.progress < REPAIR_TICKS) {
-                repair.progress++;
-                repair.work.merge(entry.getKey(), 1, Integer::sum);
+                var round = Lockdown.round(player);
+                double rate = engineer(player) ? 1.25 : 1;
+                if (round.hunt.interference(worker.center, round, level.m_46467_()) > 0) rate *= .5;
+                worker.fraction += rate / worker.pace;
+                int amount = Math.min(REPAIR_TICKS - repair.progress, (int) worker.fraction);
+                worker.fraction -= amount;
+                repair.progress += amount;
+                repair.work.merge(entry.getKey(), amount, Integer::sum);
             }
             if (repair.progress == REPAIR_TICKS) {
                 power(level, worker.center, true);
                 powered++;
                 repair.working = 0;
                 sound(level, worker.center, "block.piston.extend", 3.0F, 0.55F);
+                if (!repair.failed) RoundExtras.event(player, "perfect_gen");
                 Lockdown.generatorStarted(player, worker.center, powered, repair.work);
                 if (complete()) break;
             }
@@ -303,7 +354,8 @@ final class GeneratorObjective {
             hud = new GeneratorHud(center, progress, repair == null ? 0 : repair.working,
                     worker != null, worker == null ? 0 : worker.check, worker == null ? 0 : worker.target,
                     worker == null ? 0 : worker.feedback, repair != null && repair.flash > 0,
-                    worker == null ? 0 : worker.key, worker != null && worker.reverse);
+                    worker == null ? 0 : worker.key, worker != null && worker.reverse, engineer(player),
+                    Lockdown.round(player).hunt.interference(center, Lockdown.round(player), level.m_46467_()));
         }
         if (!hud.equals(sent.getOrDefault(id, GeneratorHud.EMPTY))) {
             sent.put(id, hud);

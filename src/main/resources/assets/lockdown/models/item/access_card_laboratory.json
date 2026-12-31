@@ -1,1 +1,6 @@
-{"parent":"lockdown:item/access_card"}
+{
+  "parent": "lockdown:item/access_card_base",
+  "textures": {
+    "card": "lockdown:item/access_card_laboratory"
+  }
+}

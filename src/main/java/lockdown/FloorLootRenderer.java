@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -47,13 +48,26 @@ public final class FloorLootRenderer extends EntityRenderer<ItemEntity> {
         }
     }
 
+    public static boolean isCard(ItemStack stack) {
+        var item = stack.m_41720_();
+        return item == RoundItems.ACCESS_CARD.get() || item == RoundItems.LIFT_CARD.get()
+                || RoundItems.isLocationCard(stack);
+    }
+
+    public static boolean liesFlat(ItemStack stack) {
+        return isCard(stack) || RoundItems.isBaton(stack);
+    }
+
     @Override
     public void m_7392_(ItemEntity loot, float yaw, float partialTick, PoseStack pose,
             MultiBufferSource buffers, int light) {
         pose.m_85836_();
         pose.m_252781_(Axis.f_252529_.m_252977_(-90));
-        pose.m_85841_(1.35F, 1.35F, 1.35F);
-        items.m_269128_(loot.m_32055_(), ItemDisplayContext.GROUND, light,
+        var stack = loot.m_32055_();
+        if (!isCard(stack)) {
+            pose.m_85841_(1.35F, 1.35F, 1.35F);
+        }
+        items.m_269128_(stack, ItemDisplayContext.GROUND, light,
                 OverlayTexture.f_118083_, pose, buffers, loot.m_9236_(), loot.m_19879_());
         pose.m_85849_();
     }

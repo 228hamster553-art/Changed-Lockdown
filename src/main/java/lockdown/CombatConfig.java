@@ -4,6 +4,7 @@ import net.minecraftforge.common.ForgeConfigSpec;
 
 final class CombatConfig {
     static final ForgeConfigSpec SPEC;
+    static final ForgeConfigSpec.EnumValue<WorldStats.Mode> PROGRESS;
     static final ForgeConfigSpec.DoubleValue HIT_WINDOW;
     static final ForgeConfigSpec.DoubleValue GUARD_WINDOW;
     static final ForgeConfigSpec.DoubleValue ESCAPE_SECONDS;
@@ -11,6 +12,9 @@ final class CombatConfig {
 
     static {
         var builder = new ForgeConfigSpec.Builder();
+        builder.push("progress");
+        PROGRESS = builder.comment("Dedicated server: WORLD or PLAYER. Restart to switch.").defineEnum("storage", WorldStats.Mode.WORLD);
+        builder.pop();
         builder.push("combat");
         HIT_WINDOW = builder.defineInRange("hitInvulnerabilitySeconds", 2.0, 0.0, 20.0);
         GUARD_WINDOW = builder.defineInRange("guardInvulnerabilitySeconds", 3.5, 0.0, 20.0);

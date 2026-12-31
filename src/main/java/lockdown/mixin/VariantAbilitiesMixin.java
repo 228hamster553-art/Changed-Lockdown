@@ -2,6 +2,10 @@ package lockdown.mixin;
 
 import com.google.common.collect.ImmutableMap;
 import lockdown.ClassAbility;
+import lockdown.HunterSkins;
+import net.ltxprogrammer.changed.entity.ChangedEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import lockdown.HunterAbility;
 import lockdown.Lockdown;
 import net.ltxprogrammer.changed.ability.AbstractAbility;
@@ -43,6 +47,40 @@ abstract class VariantAbilitiesMixin {
 
     @Unique
     private String lockdown$role;
+    @Unique
+    private ChangedEntity lockdown$baseEntity;
+    @Unique
+    private TransfurVariant<?> lockdown$base;
+
+    @Shadow @Final
+    protected TransfurVariant<?> parent;
+
+    @Shadow
+    public net.ltxprogrammer.changed.entity.variant.TransfurVariant.BreatheMode breatheMode;
+
+    @Shadow
+    public net.ltxprogrammer.changed.entity.UseItemMode itemUseMode;
+
+    @Shadow
+    public net.ltxprogrammer.changed.entity.MiningStrength miningStrength;
+
+    @Redirect(method = {"getTransfurDimensions", "getTransfurEyeHeight"}, at = @At(value = "INVOKE",
+            target = "Lnet/ltxprogrammer/changed/entity/variant/TransfurVariantInstance;getChangedEntity()Lnet/ltxprogrammer/changed/entity/ChangedEntity;"))
+    private ChangedEntity lockdown$collision(TransfurVariantInstance<?> variant) {
+        return lockdown$baseEntity == null ? variant.getChangedEntity() : lockdown$baseEntity;
+    }
+
+    @Redirect(method = {"tick", "load"}, at = @At(value = "INVOKE",
+            target = "Lnet/ltxprogrammer/changed/entity/ChangedEntity;m_21204_()Lnet/minecraft/world/entity/ai/attributes/AttributeMap;"))
+    private AttributeMap lockdown$attributes(ChangedEntity entity) {
+        return (lockdown$baseEntity == null ? entity : lockdown$baseEntity).m_21204_();
+    }
+
+    @Redirect(method = {"tick", "canElytraGlide", "canCreativeFly"}, at = @At(value = "FIELD",
+            target = "Lnet/ltxprogrammer/changed/entity/variant/TransfurVariantInstance;parent:Lnet/ltxprogrammer/changed/entity/variant/TransfurVariant;"))
+    private TransfurVariant<?> lockdown$movement(TransfurVariantInstance<?> variant) {
+        return lockdown$base == null ? parent : lockdown$base;
+    }
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void lockdown$configureServer(TransfurVariant<?> variant, Player host, CallbackInfo callback) {
@@ -72,6 +110,15 @@ abstract class VariantAbilitiesMixin {
         }
 
         lockdown$role = role;
+        lockdown$base = HunterSkins.base(role, parent);
+        if (lockdown$base != null) {
+            lockdown$baseEntity = lockdown$base.getEntityType().m_20615_(getHost().m_9236_());
+            breatheMode = lockdown$base.breatheMode;
+            itemUseMode = lockdown$base.itemUseMode;
+            miningStrength = lockdown$base.miningStrength;
+            visionType = lockdown$base.visionType;
+            ((TransfurVariantInstance<?>) (Object) this).refreshAttributes();
+        }
         ClassAbility ability = ClassAbility.forRole(role);
         if (ability == null) {
             abilityInstances = ImmutableMap.of();
@@ -83,8 +130,14 @@ abstract class VariantAbilitiesMixin {
             var strike = HunterAbility.get(HunterAbility.Skill.STRIKE);
             var scent = HunterAbility.get(HunterAbility.Skill.SCENT);
             var passage = HunterAbility.get(HunterAbility.Skill.PASSAGE);
-            abilityInstances = ImmutableMap.of(ability, ability.makeInstance(entity), grab, grab.makeInstance(entity),
-                    strike, strike.makeInstance(entity), scent, scent.makeInstance(entity), passage, passage.makeInstance(entity));
+            var instances = ImmutableMap.<AbstractAbility<?>, AbstractAbilityInstance>builder();
+            instances.put(ability, ability.makeInstance(entity)).put(grab, grab.makeInstance(entity))
+                    .put(strike, strike.makeInstance(entity)).put(passage, passage.makeInstance(entity));
+            if (!role.equals("possessed")) instances.put(scent, scent.makeInstance(entity));
+            var soften = net.ltxprogrammer.changed.init.ChangedRegistry.ABILITY.get()
+                    .getValue(new net.minecraft.resources.ResourceLocation("changed_addon", "soften"));
+            if (soften != null) instances.put(soften, soften.makeInstance(entity));
+            abilityInstances = instances.build();
         }
         selectedAbility = ability;
         menuAbility = null;

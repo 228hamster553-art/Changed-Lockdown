@@ -1,6 +1,8 @@
 package lockdown;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
@@ -15,7 +17,7 @@ import net.minecraft.util.FormattedCharSequence;
 import static lockdown.LobbyProtocol.*;
 
 final class LobbyScreen extends Screen {
-    enum Page { GAME, CREATE, CLASSES, RULES, TIMES, WATCH, SHOP, SETTINGS }
+    enum Page { GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
     private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS }
 
     static final int LIGHT = 0xffeff2f3;
@@ -23,11 +25,80 @@ final class LobbyScreen extends Screen {
     private static final int ROW = 18;
     private static final int GAP = 4;
     private static final int CLASS_GRID_TOP = 14;
-    private static final int CLASS_ROWS = 4;
-    private static final int CLASS_GRID_END = CLASS_GRID_TOP + CLASS_ROWS * ROW;
-    private static final int RULES_LABEL_TOP = CLASS_GRID_END + 5;
-    private static final int RULES_CONTROL_TOP = RULES_LABEL_TOP + 14;
+    private static final List<Lockdown.Role> CLASS_ORDER = Arrays.stream(Lockdown.Role.values())
+            .sorted(Comparator.comparingInt(role -> role == Lockdown.Role.HOPPER ? 0 : 1))
+            .toList();
+    private Lockdown.Role shopRole = Lockdown.Role.GUARD;
+    private boolean confirmClass;
+    private WorldStats.Mode storage;
+    private final ShopSkills shopSkills = new ShopSkills();
+    private final LobbyExtras extrasPanel = new LobbyExtras(this);
+    private Page extrasReturn = Page.GAME;
+    private LobbyExtras.Section extrasSection = LobbyExtras.Section.SHOP;
+    private Lockdown.Role skinRole;
+    private HunterSkins.Skin skin;
+    private boolean wardrobe, confirmSkin, rotating;
+    private float skinYaw;
+
+    private int classPage;
+
+    private int rowsPerPage() {
+        return Math.max(3, (bottom - 106 - CLASS_GRID_TOP) / ROW);
+    }
+
+    private int classPages() {
+        return 1 + (classRows() - 1) / rowsPerPage();
+    }
+
+    private boolean listed(Lockdown.Role role) {
+        return state.rules().allows(role);
+    }
+
+    private int classRows() {
+        int survivors = 0, hunters = 0;
+        for (var role : Lockdown.Role.values()) {
+            if (!listed(role)) continue;
+            if (role.hunter) hunters++;
+            else survivors++;
+        }
+        return Math.max(survivors, hunters);
+    }
+
+    private int classGridEnd() {
+        return CLASS_GRID_TOP + Math.min(classRows(), rowsPerPage()) * ROW;
+    }
+
+    private static boolean entered;
+    private static LobbyProtocol.Stats lastStats;
+    private final LobbyMotion motion = new LobbyMotion();
+    private final LobbySchedule schedule = new LobbySchedule();
+    private final LobbyVoiceTest voiceTest = new LobbyVoiceTest();
+    private final LobbyPreview preview = new LobbyPreview();
+    private RoundCinematic returning;
+    private long returnAt, countdownAt, trackAt, cancelledAt;
+    private float countdownCover;
+    private boolean cancellationPending;
+    private LobbyMusic.Track track, previousTrack;
+    private double seekFraction;
+    private int countdown;
+    private boolean initialized;
+    private KeyMapping conflict;
+    private long conflictAt;
+    private Team hoveredTeam;
+    private int mouseX, mouseY;
+    private boolean seeking;
     private Page page;
+
+    static void resetEntrance() {
+        entered = false;
+        lastStats = null;
+    }
+
+    LobbyScreen(RoundCinematic returning) {
+        this();
+        this.returning = returning;
+        returnAt = LobbyTransition.now();
+    }
     private Settings settings = Settings.MUSIC;
     private State state = State.EMPTY;
     private int menuX;
@@ -52,10 +123,12 @@ final class LobbyScreen extends Screen {
     private int noticeTicks;
     private String notice = "";
     private KeyMapping rebinding;
+    private int skillPage;
+    private LobbyColorPicker colorPicker;
     private EditBox chatInput;
     private EditBox durationInput;
     private final EditBox[] timeInputs = new EditBox[5];
-    private boolean standardCreate = true;
+    private RoundRules.Mode createMode = RoundRules.Mode.STANDARD;
     private String createMinutes = "25";
 
     static LobbyScreen voice() {
@@ -76,8 +149,16 @@ final class LobbyScreen extends Screen {
     @Override
     protected void m_7856_() {
         state = HealthSync.lobby;
+        if (!initialized) {
+            initialized = true;
+            motion.enter(!entered);
+            entered = true;
+            motion.update(state, true);
+            if (returning != null && lastStats != null) motion.animateStats(lastStats);
+            lastStats = state.stats();
+            if (state.phase() == Lockdown.Phase.COUNTDOWN) beginCountdown();
+        }
         if (!state.notice().isEmpty()) notify(state.notice());
-        if (state.canWatch() && page == Page.GAME) page = Page.WATCH;
         build();
     }
 
@@ -87,15 +168,35 @@ final class LobbyScreen extends Screen {
         if (incoming != state) {
             State previous = state;
             state = incoming;
+            if (incoming.phase() == Lockdown.Phase.COUNTDOWN && previous.phase() != incoming.phase()) beginCountdown();
+            if (previous.phase() == Lockdown.Phase.COUNTDOWN && incoming.phase() == Lockdown.Phase.LOBBY) {
+                cancelledAt = LobbyTransition.now();
+            }
+            motion.update(incoming, false);
+            lastStats = incoming.stats();
+            if (confirmClass && incoming.stats().unlocked(shopRole)) confirmClass = false;
+            for (var role : Lockdown.Role.values()) {
+                if (previous.banned(role) != incoming.banned(role)) preview.banned(role);
+            }
+            if (page != Page.SHOP && previous.team() != incoming.team()) preview.select(teamRole(incoming.team()), true);
+            if (!previous.joined() && incoming.joined()) changePage(false);
+            if (chatScroll > 0) {
+                var old = generalChat ? previous.generalChat() : previous.chat();
+                var next = generalChat ? incoming.generalChat() : incoming.chat();
+                if (next.size() > old.size()) chatScroll += wrappedLines(next.subList(old.size(), next.size()));
+            }
             if (!incoming.notice().isEmpty()) notify(incoming.notice());
             if (previous.phase() == Lockdown.Phase.COUNTDOWN && incoming.phase() != Lockdown.Phase.COUNTDOWN
                     && incoming.phase() != Lockdown.Phase.LOBBY) {
+                LobbyTransition.enterGame();
                 m_7379_();
                 return;
             }
             if (!canOpen(page)) page = Page.GAME;
             if (!controlsEqual(previous, incoming)) build();
         }
+        if (storage != PlayerProgress.mode) build();
+        extrasPanel.tick(state);
         if (chatInput != null) chatInput.m_94120_();
         if (noticeTicks > 0) noticeTicks--;
     }
@@ -103,12 +204,13 @@ final class LobbyScreen extends Screen {
     private static boolean controlsEqual(State a, State b) {
         return (a.joined() || a.rooms().equals(b.rooms())) && a.exists() == b.exists() && a.joined() == b.joined() && a.host() == b.host()
                 && a.random() == b.random() && a.editing() == b.editing() && a.phase() == b.phase()
-                && a.locked() == b.locked() && a.canEdit() == b.canEdit()
+                && a.locked() == b.locked() && a.canEdit() == b.canEdit() && a.operator() == b.operator()
                 && a.minutes() == b.minutes() && a.team() == b.team()
                 && a.survivorClass() == b.survivorClass() && a.hunterClass() == b.hunterClass()
-                && a.rules().equals(b.rules()) && a.bans() == b.bans() && a.modifiers() == b.modifiers()
-                && a.roster().size() == b.roster().size() && a.canWatch() == b.canWatch()
-                && a.watchable().equals(b.watchable());
+                && a.stats().equals(b.stats()) && a.rules().equals(b.rules()) && a.bans() == b.bans() && a.modifiers() == b.modifiers()
+                && a.roster().size() == b.roster().size() && a.ready().equals(b.ready())
+                && a.spectators().equals(b.spectators()) && a.canWatch() == b.canWatch()
+                && a.watchable().equals(b.watchable()) && a.practice() == b.practice();
     }
 
     private boolean editable() {
@@ -116,7 +218,7 @@ final class LobbyScreen extends Screen {
     }
 
     private boolean changesRules() {
-        return editable() && (state.host() || state.canEdit());
+        return editable() && (state.host() || state.operator());
     }
 
     private boolean canChat() {
@@ -127,15 +229,52 @@ final class LobbyScreen extends Screen {
         return switch (target) {
             case CREATE -> !state.joined() && state.phase() == Lockdown.Phase.LOBBY;
             case CLASSES -> editable();
+            case SKINS -> !wardrobe || editable();
+            case EXTRAS -> state.phase() == Lockdown.Phase.LOBBY;
             case RULES -> editable();
+            case BANS -> changesRules() && !state.rules().standard();
             case TIMES -> changesRules() && !state.rules().standard();
             case WATCH -> state.canWatch();
             default -> true;
         };
     }
 
+    private void beginCountdown() {
+        countdownAt = LobbyTransition.now();
+        countdown = state.seconds();
+        cancelledAt = 0;
+        countdownCover = 0;
+        cancellationPending = false;
+        chatExpanded = false;
+        page = Page.GAME;
+        rebinding = null;
+    }
+
+    private Lockdown.Role teamRole(Team team) {
+        if (team == Team.ANY) return null;
+        int choice = team == Team.HUNTER ? state.hunterClass() : state.survivorClass();
+        if (choice >= 0) return Lockdown.Role.values()[choice];
+        if (team == Team.SURVIVOR) return Lockdown.Role.LAB_ASSISTANT;
+        return state.rules().infection() ? Lockdown.Role.MIMIC : Lockdown.Role.HOPPER;
+    }
+
+    private void changePage(boolean create) {
+        voiceTest.stop();
+        motion.changePage(this, left, right, content, create);
+        conflict = null;
+        hoveredTeam = null;
+    }
+
     private void navigate(Page target) {
-        if (target == Page.CREATE) standardCreate = true;
+        if (page != target) changePage(target == Page.CREATE);
+        confirmClass = false;
+        rotating = false;
+        classPage = 0;
+        if (target == Page.CLASSES || target == Page.BANS) {
+            var role = teamRole(state.team());
+            preview.select(target == Page.SHOP ? Lockdown.Role.GUARD : role == null ? Lockdown.Role.LAB_ASSISTANT : role, false);
+        }
+        if (target == Page.CREATE) createMode = RoundRules.Mode.STANDARD;
         page = target;
         chatExpanded = false;
         rebinding = null;
@@ -143,6 +282,7 @@ final class LobbyScreen extends Screen {
     }
 
     private void build() {
+        storage = PlayerProgress.mode;
         if (chatInput != null) chatDraft = chatInput.m_94155_();
         boolean focused = chatInput != null && chatInput.m_142518_();
         if (!editable()) generalChat = true;
@@ -151,6 +291,8 @@ final class LobbyScreen extends Screen {
             chatDraft = "";
             chatScroll = 0;
         }
+        if (colorPicker != null) colorPicker.release();
+        colorPicker = null;
         chatInput = null;
         durationInput = null;
         java.util.Arrays.fill(timeInputs, null);
@@ -163,60 +305,94 @@ final class LobbyScreen extends Screen {
         if (chatDocked) chatExpanded = false;
         right = Math.min(left + 416, f_96543_ - (chatDocked ? 195 : 12));
         bottom = f_96544_ - 43;
+        classPage = Math.min(classPage, classPages() - 1);
         int contentHeight = switch (page) {
             case WATCH -> 153;
             case GAME -> 144;
-            case CREATE -> 121;
-            case CLASSES -> 109;
-            case RULES -> RULES_CONTROL_TOP + Math.max(3, Modifier.values().length) * ROW + 3;
+            case CREATE -> 153;
+            case CLASSES -> classGridEnd() + ROW + 4;
+            case RULES -> CLASS_GRID_TOP + (state.rules().standard() ? 4 : 7) * ROW + 3;
+            case BANS -> classGridEnd() + ROW + 4;
             case TIMES -> 144;
-            case SHOP -> 51;
+            case SHOP -> 184;
+            case PROFILE -> 126;
+            case SKINS -> 184;
+            case EXTRAS -> switch (extrasSection) {
+                case WEEK -> 120;
+                case SHOP, TROPHIES, MUSIC -> 184;
+                default -> Math.min(290, Math.max(130, bottom - 65));
+            };
             case SETTINGS -> switch (settings) {
                 case MUSIC -> 150;
-                case PALETTE -> 59;
-                case KEYS -> 139;
-                case VOICE -> 151;
+                case PALETTE -> 170;
+                case KEYS -> skillPage == 0 ? 222 : 122;
+                case VOICE -> 171;
                 case ACOUSTICS -> 110;
             };
         };
-        content = Math.max(61, bottom - contentHeight);
+        int minimum = f_96544_ < 245 ? 39 : f_96544_ < 310 ? 54 : 61;
+        content = Math.max(minimum, bottom - contentHeight);
 
-        List<Page> pages = new ArrayList<>();
-        for (Page target : List.of(Page.GAME, Page.WATCH, Page.SHOP, Page.SETTINGS)) {
-            if (canOpen(target)) pages.add(target);
-        }
-        int navigationStep = f_96544_ < 325 ? 18 : 23;
-        navigationY = bottom - pages.size() * navigationStep + GAP;
-        for (int i = 0; i < pages.size(); i++) {
-            Page target = pages.get(i);
-            String name = switch (target) {
-                case GAME -> "Лобби";
-                case WATCH -> "Наблюдать";
-                case SHOP -> "Магазин";
-                case SETTINGS -> "Настройки";
-                default -> throw new IllegalStateException("Only top-level pages belong in navigation");
-            };
-            boolean lobbyPage = page == Page.CREATE || page == Page.CLASSES || page == Page.RULES || page == Page.TIMES;
-            m_142416_(new FlatButton(menuX, navigationY + i * navigationStep, menuWidth,
-                    navigationStep - 2, name, page == target || (target == Page.GAME && lobbyPage), () -> navigate(target)));
+        if (state.phase() == Lockdown.Phase.COUNTDOWN) {
+            if (state.ready().contains(ownName())) {
+                String cancel = "Esc · Снять готовность";
+                int width = f_96547_.m_92895_(cancel) + 20;
+                var control = new FlatButton((f_96543_ - width) / 2, Math.min(f_96544_ - 28, f_96544_ / 2 + 70),
+                        width, 18, cancel, false, this::cancelReady);
+                control.countdownControl = true;
+                m_142416_(control);
+            }
+            return;
         }
 
-        m_142416_(new FlatButton(menuX, bottom + 7, menuWidth, 20, "Выйти из мира", false, this::disconnect));
-        if (chatDocked || chatExpanded) buildChat(focused);
-        else if (canChat()) {
-            button(right - 58, bottom + 7, 58, "Чат", true, false, this::focusChat);
-        }
+        buildNavigation();
+
+        m_142416_(new FlatButton(menuX, bottom + 7, menuWidth, 20, "Выйти из мира", false, this::disconnect)).owner = this;
+        if (canChat()) buildChat(focused);
         if (chatExpanded) return;
+        if (state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
         switch (page) {
             case GAME -> buildGame();
+            case PROFILE -> buildProfile();
             case CREATE -> buildCreate();
             case CLASSES -> buildClasses(false);
             case RULES -> buildRules();
+            case BANS -> buildClasses(true);
             case TIMES -> buildTimes();
             case WATCH -> buildWatch();
             case SETTINGS -> buildSettings();
-            case SHOP -> {}
+            case SHOP -> buildShop();
+            case SKINS -> buildSkins();
+            case EXTRAS -> {
+                if (extrasSection.catalog()) shopTabs();
+                extrasPanel.build(f_96541_, f_96547_, left, right, content, bottom);
+            }
         }
+    }
+
+    private record Navigation(String label, boolean selected, Runnable action) {}
+
+    private void buildNavigation() {
+        boolean shop = storePage();
+        boolean lobbyPage = !shop && page != Page.SETTINGS && (page != Page.EXTRAS || extrasSection != LobbyExtras.Section.WEEK);
+        var entries = new ArrayList<Navigation>();
+        entries.add(new Navigation("Лобби", lobbyPage, () -> navigate(Page.GAME)));
+        entries.add(new Navigation("Магазин", shop, () -> navigate(Page.SHOP)));
+        entries.add(new Navigation("Настройки", page == Page.SETTINGS, () -> navigate(Page.SETTINGS)));
+
+        int step = f_96544_ < 260 ? 15 : f_96544_ < 360 ? 18 : 23;
+        navigationY = bottom - entries.size() * step + GAP;
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            var button = new FlatButton(menuX, navigationY + i * step, menuWidth, step - 2,
+                    entry.label(), entry.selected(), entry.action());
+            button.owner = this;
+            m_142416_(button);
+        }
+    }
+
+    private boolean storePage() {
+        return page == Page.SHOP || page == Page.SKINS && !wardrobe || page == Page.EXTRAS && extrasSection.catalog();
     }
 
     private int half() {
@@ -227,7 +403,46 @@ final class LobbyScreen extends Screen {
         return right - half();
     }
 
+    private void cancelReady() {
+        if (cancellationPending || !state.ready().contains(ownName())) return;
+        cancellationPending = true;
+        send(Action.READY, 0);
+    }
+
+    private String ownName() {
+        return f_96541_.f_91074_.m_36316_().getName();
+    }
+
+    private void extras(LobbyExtras.Section section) {
+        if (page != Page.EXTRAS) extrasReturn = page;
+        openExtras(section);
+    }
+
+    void openExtras(LobbyExtras.Section section) {
+        if (page == Page.EXTRAS && extrasSection != section) changePage(false);
+        extrasSection = section;
+        extrasPanel.select(section);
+        navigate(Page.EXTRAS);
+    }
+
+    void rebuildExtras() { build(); }
+
+    void animateExtras() { changePage(false); }
+
     private void buildGame() {
+        if (state.practice()) {
+            button(left, content + 24, half(), "Закончить тренировку", true, true, () -> send(Action.PRACTICE, -1));
+            return;
+        }
+        if (state.phase() == Lockdown.Phase.LOBBY) {
+            var profile = new FlatButton(left, content - 31, half(), 25, "Профиль", false, () -> navigate(Page.PROFILE));
+            profile.owner = this;
+            profile.profile = true;
+            profile.m_257544_(Tooltip.m_257550_(label("Статистика, досье и архив")));
+            m_142416_(profile);
+            if (PlayerProgress.owner) button(second(), content - 27, half(), PlayerProgress.mode.label, true, false,
+                    () -> f_96541_.m_91152_(new ProgressScreen(this)));
+        }
         if (state.canEdit()) {
             button(second(), bottom - ROW, half(), "Строительство", true, false, () -> send(Action.EDIT, 0));
         }
@@ -236,6 +451,15 @@ final class LobbyScreen extends Screen {
             button(second(), bottom - 2 * ROW, half(), "Открыть по LAN", true, false, this::publishLan);
         }
         if (state.phase() != Lockdown.Phase.LOBBY) {
+            if (state.canWatch()) {
+                button(left, content + 24, half(), "Наблюдать", true, true, () -> navigate(Page.WATCH));
+                int slots = Math.min(6, state.watchable().size());
+                for (int i = 0; i < slots; i++) {
+                    String name = state.watchable().get(i);
+                    button(second(), content + 24 + i * ROW, half(), name, true, false, () -> watch(name));
+                }
+                return;
+            }
             if (state.phase() != Lockdown.Phase.COUNTDOWN && !state.locked()) {
                 button(left, content + 24, half(), "Вернуться к игре", true, true, this::m_7379_);
                 if (!state.canWatch() && state.phase() != Lockdown.Phase.WRAP_UP) {
@@ -249,13 +473,17 @@ final class LobbyScreen extends Screen {
         }
         if (!state.joined()) {
             button(left, content + 23, half(), "Создать лобби", true, true, () -> navigate(Page.CREATE));
-            int pages = Math.max(1, (state.rooms().size() + 4) / 5);
+            int pages = Math.max(1, (state.rooms().size() + 2) / 3);
             roomPage = Math.min(roomPage, pages - 1);
-            for (int i = 0; i < 5 && roomPage * 5 + i < state.rooms().size(); i++) {
-                var room = state.rooms().get(roomPage * 5 + i);
-                String status = room.playing() ? " · Игра идёт" : room.size() >= room.capacity() ? " · Полная" : "";
-                button(second(), content + 20 + i * ROW, half(), room.title() + status,
-                        !room.playing() && room.size() < room.capacity(), false, () -> send(Action.JOIN, room.id()));
+            for (int i = 0; i < 3 && roomPage * 3 + i < state.rooms().size(); i++) {
+                var room = state.rooms().get(roomPage * 3 + i);
+                int y = content + 20 + i * 36;
+                var entry = new FlatButton(second(), y, half(), 33, room.title(), false, () -> send(Action.JOIN, room.id()));
+                entry.room = room;
+                entry.owner = this;
+                entry.f_93623_ = room.watchable() || !room.playing() && room.size() < room.capacity();
+                entry.m_257544_(Tooltip.m_257550_(label(room.title())));
+                m_142416_(entry);
             }
             if (pages > 1) {
                 button(left, content + 47, 28, "‹", roomPage > 0, false, () -> { roomPage--; build(); });
@@ -272,57 +500,270 @@ final class LobbyScreen extends Screen {
         }
         button(left, content + 42, half(), "Выбрать класс", true, false, () -> navigate(Page.CLASSES));
         button(left, content + 61, half(), "Правила раунда", true, false, () -> navigate(Page.RULES));
+        String own = ownName();
+        boolean ready = state.ready().contains(own);
+        String readiness = ready ? "Снять готовность" : state.spectators().contains(own) ? "В игру" : "Готов";
+        int readyWidth = Math.min(75, half() / 2);
         int leaveY = content + 80;
         if (changesRules()) {
             button(left, leaveY, half(), state.random() ? "Роли: случайно" : "Роли: вручную",
                     true, state.random(), () -> send(Action.RANDOM, state.random() ? 0 : 1));
             leaveY += 19;
         }
-        if (state.host() || state.canEdit()) {
-            button(left, leaveY, half(), "Начать раунд", true, true, () -> send(Action.START, 0));
+        if (state.host() || state.operator()) {
+            int players = state.participants();
+            boolean canStart = players >= 2 && state.ready().size() == players;
+            var start = button(left, leaveY, half() - readyWidth - GAP, "Старт · " + state.ready().size() + "/" + players,
+                    canStart, canStart, () -> send(Action.START, 0));
+            if (!canStart) start.m_257544_(Tooltip.m_257550_(label(players < 2 ? "Нужны два участника" : "Ожидание готовности участников")));
+            button(left + half() - readyWidth, leaveY, readyWidth, ready ? "Готов ✓" : readiness, true, ready,
+                    () -> send(Action.READY, ready ? 0 : 1));
+            leaveY += 19;
+        }
+        if (!changesRules()) {
+            button(left, leaveY, half(), readiness, true, ready, () -> send(Action.READY, ready ? 0 : 1));
             leaveY += 19;
         }
         button(left, leaveY, half(), "Выйти из лобби", true, false, () -> send(Action.LEAVE, 0));
     }
 
     private void buildCreate() {
-        int col = Math.max(68, (right - left - 6) / 2);
-        button(left, content + 20, col, "Стандарт", true, standardCreate, () -> setCreateMode(true));
-        button(left + col + 6, content + 20, col, "Свободный", true, !standardCreate, () -> setCreateMode(false));
-        if (!standardCreate) {
-            durationInput = minutesField(left, content + 59, Math.min(60, half()), createMinutes);
+        for (var mode : RoundRules.Mode.values()) {
+            button(left, content + 20 + mode.ordinal() * ROW, half(), mode.label, true, createMode == mode, () -> {
+                createMode = mode;
+                build();
+            });
+        }
+        if (createMode == RoundRules.Mode.FREE) {
+            durationInput = minutesField(second(), content + 59, Math.min(60, half()), createMinutes);
             durationInput.m_94151_(value -> createMinutes = value);
         }
-        button(left, content + 82, half(), "Создать игру", true, true, () -> {
-            if (standardCreate) HealthSync.request(Action.CREATE, 25, "standard");
-            else submitDuration();
+        button(left, content + 100, half(), "Создать игру", true, true, () -> {
+            switch (createMode) {
+                case STANDARD -> HealthSync.request(Action.CREATE, 25, "standard");
+                case PLUS -> HealthSync.request(Action.CREATE, 40, "plus");
+                case INFECTION -> HealthSync.request(Action.CREATE, 25, "infection");
+                case FREE -> submitDuration();
+            }
         });
     }
 
-    private void setCreateMode(boolean standard) {
-        standardCreate = standard;
+    private void buildProfile() {
+        button(left, content + 19, half(), "Досье классов", true, false, () -> extras(LobbyExtras.Section.DOSSIER));
+        button(left, content + 19 + ROW, half(), "Архив", true, false, () -> extras(LobbyExtras.Section.ARCHIVE));
+        button(left, content + 19 + 2 * ROW, half(), "К лобби", true, false, () -> navigate(Page.GAME));
+    }
+
+    private int shopSkillTop() { return content + 107; }
+    private boolean wideSkillBlock() { return half() >= 150; }
+    private int classPreviewBottom() { return wideSkillBlock() ? bottom - 4 : shopSkillTop() - 3; }
+
+    private void buildShop() {
+        shopTabs();
+        int y = content + 16 + ROW;
+        int split = half() / 2;
+        button(left, y, split - 2, "Выжившие", true, !shopRole.hunter, () -> browseClasses(false, 0));
+        button(left + split + 2, y, half() - split - 2, "Охотники", true, shopRole.hunter, () -> browseClasses(true, 0));
+        y += ROW;
+        button(left, y, 18, "‹", true, false, () -> browseClasses(shopRole.hunter, -1));
+        var selection = button(left + 20, y, half() - 40, shopRole.label, true, true, () -> browseClasses(shopRole.hunter, 1));
+        selection.m_257544_(Tooltip.m_257550_(label(shopRole.label)));
+        button(left + half() - 18, y, 18, "›", true, false, () -> browseClasses(shopRole.hunter, 1));
+
+        y += ROW;
+        boolean owned = state.stats().unlocked(shopRole);
+        boolean affordable = state.stats().balance() >= shopRole.price();
+        if (owned) {
+            button(left, y, half(), "Куплено · " + shopRole.price() + " ОА", false, true, () -> {});
+        } else if (confirmClass) {
+            button(left, y, half() - 46, "Купить · " + shopRole.price(), affordable, true, () -> {
+                confirmClass = false;
+                send(Action.BUY_CLASS, shopRole.ordinal());
+                build();
+            });
+            button(left + half() - 42, y, 42, "Отмена", true, false, () -> {
+                confirmClass = false;
+                build();
+            });
+        } else {
+            var buy = button(left, y, half(), "Купить · " + shopRole.price() + " ОА", affordable, false, () -> {
+                confirmClass = true;
+                build();
+            });
+            if (!affordable) buy.m_257544_(Tooltip.m_257550_(label("Недостаточно очков адаптации")));
+        }
+        var toggle = (FlatButton) button(left, y + ROW, half(), "Показать базовые", true, shopSkills.includeBase(), () -> {
+            shopSkills.toggle();
+            build();
+        });
+        toggle.fit = true;
+        shopSkills.layout(shopRole, state, left, shopSkillTop(), wideSkillBlock() ? half() : right - left, bottom - shopSkillTop());
+    }
+
+    private void browseClasses(boolean hunter, int direction) {
+        var items = CLASS_ORDER.stream().filter(role -> role.hunter == hunter && role.price() > 0).toList();
+        if (direction == 0 && shopRole.hunter == hunter) return;
+        int index = items.indexOf(shopRole);
+        shopRole = items.get(index < 0 ? 0 : Math.floorMod(index + direction, items.size()));
+        confirmClass = false;
+        skinYaw = 0;
+        shopSkills.reset();
         build();
+    }
+
+    private void shopTabs() {
+        int y = content + 16;
+        if (page == Page.SKINS && wardrobe) {
+            button(left, y, half(), "К выбору класса", true, false, () -> navigate(Page.CLASSES));
+            return;
+        }
+        String[] names = {"Классы", "Скины", "Оформление", "Трофеи", "Музыка"};
+        Runnable[] actions = {() -> navigate(Page.SHOP), () -> openSkins(false),
+                () -> openStore(LobbyExtras.Section.SHOP), () -> openStore(LobbyExtras.Section.TROPHIES),
+                () -> openStore(LobbyExtras.Section.MUSIC)};
+        int active = switch (page) {
+            case SKINS -> 1;
+            case EXTRAS -> switch (extrasSection) {
+                case TROPHIES -> 3;
+                case MUSIC -> 4;
+                default -> 2;
+            };
+            default -> 0;
+        };
+        int width = right - left + 4;
+        for (int i = 0; i < names.length; i++) {
+            int x = left + i * width / names.length;
+            int w = left + (i + 1) * width / names.length - x - 4;
+            int tab = i;
+            ((FlatButton) button(x, y, w, names[i], true, i == active, () -> {
+                if (tab != active) actions[tab].run();
+            })).fit = true;
+        }
+    }
+
+    private void openStore(LobbyExtras.Section section) {
+        extrasReturn = Page.SHOP;
+        openExtras(section);
+    }
+
+    private void openSkins(boolean fromClasses) {
+        wardrobe = fromClasses;
+        skinRole = teamRole(Team.HUNTER);
+        if (!wardrobe && skinRole == Lockdown.Role.MIMIC) skinRole = Lockdown.Role.HOPPER;
+        chooseSkinRole(skinRole);
+        navigate(Page.SKINS);
+    }
+
+    private void chooseSkinRole(Lockdown.Role role) {
+        skinRole = role;
+        skin = HunterSkins.forRole(role).stream().filter(state.stats()::selected).findFirst().orElse(null);
+        confirmSkin = false;
+        skinYaw = 0;
+    }
+
+    private void cycleSkinRole(int direction) {
+        var roles = CLASS_ORDER.stream()
+                .filter(role -> role.hunter && (!wardrobe || state.rules().allows(role))).toList();
+        chooseSkinRole(roles.get(Math.floorMod(roles.indexOf(skinRole) + direction, roles.size())));
+        build();
+    }
+
+    private void buildSkins() {
+        shopTabs();
+        int y = content + 16 + ROW;
+        boolean cycle = !wardrobe || !state.rules().infection();
+        button(left, y, 18, "‹", cycle, false, () -> cycleSkinRole(-1));
+        button(left + 20, y, half() - 40, skinRole.label, false, false, () -> {});
+        button(left + half() - 18, y, 18, "›", cycle, false, () -> cycleSkinRole(1));
+        y += ROW;
+        button(left, y, half(), "Базовая · 0 ОА", true, skin == null, () -> {
+            skin = null;
+            confirmSkin = false;
+            build();
+        });
+        for (var option : HunterSkins.forRole(skinRole)) {
+            y += ROW;
+            var widget = (FlatButton) button(left, y, half(), option.label(), true, skin == option, () -> {
+                skin = option;
+                skinYaw = 0;
+                confirmSkin = false;
+                build();
+            });
+            widget.locked = !state.stats().unlocked(option);
+            widget.price = (widget.locked ? "" : "✓ ") + option.price() + (half() < 136 ? "" : " ОА");
+            widget.m_257544_(Tooltip.m_257550_(label(option.label() + " · " + option.price() + " ОА")));
+        }
+        y += ROW;
+        boolean unlocked = skin == null || state.stats().unlocked(skin);
+        if (unlocked) {
+            boolean chosen = skin == null ? (state.stats().selected() & HunterSkins.mask(skinRole)) == 0 : state.stats().selected(skin);
+            button(left, y, half(), chosen ? "Выбрано" : "Выбрать", !chosen, chosen,
+                    () -> send(Action.SELECT_SKIN, skin == null ? -skinRole.ordinal() - 1 : skin.id()));
+        } else if (confirmSkin) {
+            button(left, y, half() - 46, "Купить · " + skin.price(), state.stats().balance() >= skin.price(), true, () -> {
+                confirmSkin = false;
+                send(Action.BUY_SKIN, skin.id());
+                build();
+            });
+            button(left + half() - 42, y, 42, "Отмена", true, false, () -> {
+                confirmSkin = false;
+                build();
+            });
+        } else {
+            button(left, y, half(), "Купить · " + skin.price() + " ОА", state.stats().balance() >= skin.price(), false, () -> {
+                confirmSkin = true;
+                build();
+            });
+        }
     }
 
     private void buildClasses(boolean bans) {
         int base = content + CLASS_GRID_TOP;
-        int col = 0;
-        for (Lockdown.Role role : Lockdown.Role.values()) {
+        int first = classPage * rowsPerPage();
+        int hunters = 0, survivors = 0;
+        for (Lockdown.Role role : CLASS_ORDER) {
+            if (!listed(role)) continue;
             int x = role.hunter ? second() : left;
-            int y = base + (col++ % CLASS_ROWS) * ROW;
+            int row = (role.hunter ? hunters++ : survivors++) - first;
+            if (row < 0 || row >= rowsPerPage()) continue;
+            int y = base + row * ROW;
             boolean banned = state.banned(role);
             boolean selected = role.ordinal() == (role.hunter ? state.hunterClass() : state.survivorClass());
+            boolean locked = !state.stats().unlocked(role);
             String title = bans ? (banned ? "× " : "✓ ") + role.label : role.label;
-            var widget = button(x, y, half(), title, bans ? changesRules() && !state.rules().standard() : !banned, bans ? banned : selected,
-                    () -> send(bans ? Action.BAN : Action.CLASS, role.ordinal()));
-            String hint = bans ? (banned ? "Запрещён" : "Разрешён") : role.label + " · " + role.abilityName() + " · " + role.ability;
-            widget.m_257544_(Tooltip.m_257550_(label(hint)));
+            boolean enabled = bans ? changesRules() && !state.rules().standard() : !banned && !locked;
+            var widget = (FlatButton) button(x, y, half(), title, enabled,
+                    bans ? banned : selected, () -> {
+                        preview.select(role, true);
+                        send(bans ? Action.BAN : Action.CLASS, role.ordinal());
+                    });
+            widget.role = role;
+            widget.locked = !bans && locked;
+            if (widget.locked) {
+                widget.price = role.price() + " ОА";
+                if (half() < 136) widget.price = widget.price.replace(" ОА", "");
+            }
+            if (bans) widget.m_257544_(Tooltip.m_257550_(label(banned ? "Запрещён" : "Разрешён")));
+        }
+        if (page == Page.CLASSES) {
+            button(second(), content + classGridEnd() + 3, half(), "Скины охотников", true, false, () -> openSkins(true));
+        }
+        int pages = classPages();
+        if (pages > 1) {
+            int y = content + classGridEnd() + 3;
+            button(left, y, page == Page.CLASSES ? half() / 2 - 2 : half(), "‹  " + (classPage + 1) + "/" + pages, classPage > 0, false, () -> {
+                classPage--;
+                build();
+            });
+            button(page == Page.CLASSES ? left + half() / 2 + 2 : second(), y, page == Page.CLASSES ? half() / 2 - 2 : half(), "›  " + (classPage + 1) + "/" + pages, classPage + 1 < pages, false, () -> {
+                classPage++;
+                build();
+            });
         }
     }
 
     private void buildRules() {
-        buildClasses(true);
-        int y = content + RULES_CONTROL_TOP;
+        int y = content + CLASS_GRID_TOP;
         if (changesRules() && !state.rules().standard()) {
             durationInput = minutesField(left, y, 32, Integer.toString(state.minutes()));
             button(left + 36, y, half() - 36, "Применить", true, false, this::submitDuration);
@@ -333,9 +774,15 @@ final class LobbyScreen extends Screen {
             button(left + 56, y + ROW, 28, "+5", state.minutes() < 60, false,
                     () -> send(Action.DURATION, Math.min(60, state.minutes() + 5)));
             button(left, y + 2 * ROW, half(), "Задержка и выходы", true, false, () -> navigate(Page.TIMES));
+            button(left, y + 3 * ROW, half(), "Доступные классы", true, false, () -> navigate(Page.BANS));
         }
+        for (var mode : RoundRules.Mode.values()) {
+            button(second(), y + mode.ordinal() * ROW, half(), mode.label, changesRules(), state.rules().mode() == mode,
+                    () -> send(Action.MODE, mode.ordinal()));
+        }
+        if (state.rules().standard()) return;
         for (Modifier modifier : Modifier.values()) {
-            button(second(), y + modifier.ordinal() * ROW, half(),
+            button(left, y + (modifier.ordinal() + 4) * ROW, half(),
                     (state.enabled(modifier) ? "✓ " : "") + modifier.label, changesRules() && !state.rules().standard(), state.enabled(modifier),
                     () -> send(Action.MODIFIER, modifier.ordinal()));
         }
@@ -414,20 +861,61 @@ final class LobbyScreen extends Screen {
     private void buildChat(boolean focused) {
         chatLeft = chatDocked ? right + 22 : left;
         chatRight = chatDocked ? f_96543_ - 18 : right;
-        chatTop = Math.max(60, f_96544_ - 200);
-        chatBottom = f_96544_ - 24;
-        int sendWidth = 72;
-        chatInput = new EditBox(f_96547_, chatLeft + 1, chatBottom - ROW + 1, chatRight - chatLeft - sendWidth - 7,
-                ROW, label("Сообщение"));
+        chatBottom = f_96544_ - (chatDocked || chatExpanded ? 24 : 21);
+        boolean inline = !chatDocked && !chatExpanded;
+        int y = chatBottom - ROW;
+        chatTop = inline ? y : Math.max(60, f_96544_ - 200);
+        int sendWidth = inline ? 19 : Math.min(72, (chatRight - chatLeft) / 2);
+        int channelWidth = inline ? 42 : 58;
+        int inputX = inline ? chatLeft + 2 * channelWidth + 26 : chatLeft + 1;
+        chatInput = new EditBox(f_96547_, inputX, y + 1, chatRight - inputX - sendWidth - 5, ROW, label("Сообщение"));
         chatInput.m_94199_(180);
         chatInput.m_94144_(chatDraft);
-        chatInput.m_94167_("Сообщение…");
+        String hint = f_96547_.m_92834_("Сообщение…", Math.max(1, chatInput.m_5711_() - 9));
+        chatInput.m_94167_(chatDraft.isEmpty() ? hint : null);
+        var input = chatInput;
+        input.m_94151_(value -> input.m_94167_(value.isEmpty() ? hint : null));
         m_142416_(chatInput);
-        button(chatRight - sendWidth, chatBottom - ROW, sendWidth, "Отправить", true, true, this::sendChat);
-        button(chatLeft, chatTop, 60, "Общий", true, generalChat, () -> selectChat(true));
-        if (editable()) button(chatLeft + 64, chatTop, 58, "Лобби", true, !generalChat, () -> selectChat(false));
+        button(chatRight - sendWidth, y, sendWidth, inline ? "↑" : "Отправить", true, true, this::sendChat)
+                .m_257544_(Tooltip.m_257550_(label("Отправить")));
+        ((FlatButton) button(chatLeft, chatTop, channelWidth, "Общий", true, generalChat, () -> selectChat(true))).fit = true;
+        ((FlatButton) button(chatLeft + channelWidth + 3, chatTop, channelWidth, "Лобби", editable(),
+                !generalChat, () -> selectChat(false))).fit = true;
+        if (inline) button(chatLeft + 2 * channelWidth + 6, chatTop, 17, "…", true, false, () -> {
+            chatExpanded = true;
+            build();
+        }).m_257544_(Tooltip.m_257550_(label("История чата")));
         if (chatExpanded) button(chatRight - 18, chatTop - 1, 18, "×", true, false, this::closeChat);
         if (focused) m_264313_(chatInput);
+    }
+
+    private void buildWeekly() {
+        boolean tall = chatDocked && f_96544_ >= 350;
+        int x = chatDocked ? chatLeft : f_96543_ - 174;
+        int width = chatDocked ? chatRight - chatLeft : 162;
+        int y = chatDocked ? chatTop - (tall ? 68 : 21) : 5;
+        var card = new FlatButton(x, y, width, tall ? 61 : 17, "Операции недели",
+                page == Page.EXTRAS && extrasSection == LobbyExtras.Section.WEEK, () -> extras(LobbyExtras.Section.WEEK));
+        card.owner = this;
+        card.weekly = true;
+        m_142416_(card);
+    }
+
+    private void renderWeekly(GuiGraphics g, FlatButton card, int x, int y, int width, int height) {
+        g.m_280509_(x, y, x + width, y + height, card.m_93696_() ? 0xb832373b : 0xba13171b);
+        g.m_280509_(x, y + height - 1, x + width, y + height, palette().border);
+        String time = LobbyExtras.refreshLabel();
+        int timerWidth = f_96547_.m_92895_(time);
+        line(g, "Операции недели", x + 5, y + 5, width - timerWidth - 14, LIGHT);
+        line(g, time, x + width - timerWidth - 5, y + 5, timerWidth, MUTED);
+        if (height <= 17) return;
+        var profile = state.stats().extras();
+        int row = y + 20;
+        for (int index : profile.operations()) {
+            LobbyExtras.renderOperation(g, f_96547_, profile, index, x + 5, row, width - 10);
+            row += 12;
+        }
+        if (row == y + 20) line(g, "Загрузка заданий…", x + 5, row, width - 10, MUTED);
     }
 
     private void buildWatch() {
@@ -442,7 +930,7 @@ final class LobbyScreen extends Screen {
             button(index % 2 == 0 ? left : second(), content + 15 + index / 2 * ROW, half(), name,
                     true, false, () -> watch(name));
         }
-        button(left, bottom - ROW, half(), "Свободная камера", true, false, () -> watch(""));
+        button(left, bottom - ROW, half(), "В меню", true, false, () -> navigate(Page.GAME));
         if (maxPage > 0) {
             button(second(), bottom - ROW, 30, "‹", watchPage > 0, false, () -> { watchPage--; build(); });
             button(second() + 34, bottom - ROW, 30, "›", watchPage < maxPage, false, () -> { watchPage++; build(); });
@@ -451,7 +939,10 @@ final class LobbyScreen extends Screen {
 
     private void watch(String name) {
         HealthSync.request(Action.WATCH, 0, name);
-        if (!name.isEmpty()) f_96541_.f_91066_.m_92157_(net.minecraft.client.CameraType.FIRST_PERSON);
+        if (!name.isEmpty()) {
+            LobbyTransition.watch(name);
+            f_96541_.f_91066_.m_92157_(net.minecraft.client.CameraType.FIRST_PERSON);
+        }
         m_7379_();
     }
 
@@ -484,7 +975,7 @@ final class LobbyScreen extends Screen {
         });
         var key = de.maxhenkel.voicechat.voice.client.KeyEvents.KEY_PTT;
         if (key != null) {
-            button(second(), y + ROW, half(), "Говорить · " + (rebinding == key ? "Нажмите кнопку" : key.m_90863_().getString()),
+            button(second(), y + ROW, half(), "Говорить · " + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
                     true, rebinding == key, () -> { rebinding = key; build(); });
         }
         deviceButton(left, y + ROW * 2, "Микрофон", config.microphone, true);
@@ -497,6 +988,8 @@ final class LobbyScreen extends Screen {
             m_142416_(new AudioSlider(left, y + ROW * 5, "Порог", -127, 0, config.voiceActivationThreshold.get(),
                     value -> config.voiceActivationThreshold.set(value).save(), false));
         }
+        button(left, y + ROW * 6, half(), "Тест · микрофон", !setup, false, () -> testVoice(false));
+        button(second(), y + ROW * 6, half(), "Тест · интерком", !setup, false, () -> testVoice(true));
         button(second(), y + ROW * 5, half(), "Акустика", true, false, () -> {
             settings = Settings.ACOUSTICS;
             build();
@@ -517,6 +1010,17 @@ final class LobbyScreen extends Screen {
             build();
         });
         widget.m_257544_(Tooltip.m_257550_(label(label + " · Нажмите для смены устройства")));
+    }
+
+    private void testVoice(boolean radio) {
+        if (voiceTest.start(radio, () -> notify("Не удалось воспроизвести тест."))) {
+            notify(radio ? "Интерком · говорите 3 секунды" : "Микрофон · говорите 3 секунды");
+        } else notify("Включите микрофон и дождитесь завершения теста.");
+    }
+
+    @Override public void m_7861_() {
+        voiceTest.stop();
+        super.m_7861_();
     }
 
     private static void reloadVoice() {
@@ -613,7 +1117,7 @@ final class LobbyScreen extends Screen {
                 case ACOUSTICS -> "Акустика";
             };
             button(left + tab.ordinal() * (tabWidth + GAP), content, tabWidth, name, true, settings == tab,
-                    () -> { settings = tab; rebinding = null; build(); });
+                    () -> { changePage(false); settings = tab; rebinding = null; build(); });
         }
         int y = content + 21;
         if (settings == Settings.MUSIC) {
@@ -632,96 +1136,268 @@ final class LobbyScreen extends Screen {
         } else if (settings == Settings.ACOUSTICS) {
             buildAcoustics(y);
         } else if (settings == Settings.PALETTE) {
-            for (var palette : LobbyPreferences.Palette.values()) {
-                button(left + palette.ordinal() * (tabWidth + GAP), y, tabWidth, palette.label,
-                        true, palette == palette(), () -> {
-                            LobbyPreferences.get().palette = palette;
-                            LobbyPreferences.get().save();
-                            build();
-                        });
-            }
+            buildPalette(y);
         } else {
+            var roles = ClassSkills.ALL.stream().map(ClassSkills.Skill::role).distinct().toList();
+            button(left, y, half(), "Общие", true, skillPage == 0, () -> {
+                skillPage = 0;
+                rebinding = null;
+                build();
+            });
+            button(second(), y, half(), (skillPage == 0 ? "Навыки классов" : roles.get(skillPage - 1).label) + "  ›",
+                    true, skillPage != 0, () -> {
+                        skillPage = skillPage % roles.size() + 1;
+                        rebinding = null;
+                        build();
+                    });
+            y += 20;
+            if (skillPage > 0) {
+                for (var skill : ClassSkills.forRole(roles.get(skillPage - 1))) {
+                    var key = LobbyClient.SKILLS.get(skill);
+                    var widget = button(left, y + skill.index() * 20, right - left,
+                            skill.name() + " · " + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
+                            true, rebinding == key, () -> { rebinding = key; build(); });
+                    ((FlatButton) widget).binding = key;
+                }
+                return;
+            }
             KeyMapping[] keys = LobbyClient.keys();
-            String[] names = {"Меню", "Чат лобби", "Навык класса", "Наблюдение",
-                    "Граб", "Удар", "Обоняние", "Проникновение", "Колесо охотника", "Навык из колеса", "Ползание"};
+            String[] names = {"Меню", "Чат лобби", "Навык класса", "Медик — шприц", "Медик — пелена", "Мелоди — бумбокс", "Наблюдение",
+                    "Граб", "Удар", "Обоняние", "Проникновение", "Смягчение", "Навык из колеса", "Ползание", "Бросок ошмётка"};
             for (int i = 0; i < keys.length; i++) {
                 KeyMapping key = keys[i];
                 int x = i % 2 == 0 ? left : second();
                 var widget = button(x, y + i / 2 * 20, half(), names[i] + " · "
-                                + (rebinding == key ? "Нажмите кнопку" : key.m_90863_().getString()),
+                                + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
                         true, rebinding == key, () -> { rebinding = key; build(); });
-                widget.m_257544_(Tooltip.m_257550_(label(names[i] + " · " + key.m_90863_().getString())));
+                ((FlatButton) widget).binding = key;
+                widget.m_257544_(Tooltip.m_257550_(label(names[i] + " · " + BindingLabel.of(key))));
             }
         }
+    }
+
+    private void buildPalette(int y) {
+        var preferences = LobbyPreferences.get();
+        var choices = LobbyPreferences.Palette.values();
+        int column = (right - left - 2 * GAP) / 3;
+        for (int i = 0; i < choices.length; i++) {
+            var choice = choices[i];
+            var widget = (FlatButton) button(left + i % 3 * (column + GAP),
+                    y + i / 3 * ROW, column, choice.label, true, preferences.palette == choice, () -> {
+                        preferences.palette = choice;
+                        preferences.save();
+                        build();
+                    });
+            widget.paletteChoice = choice;
+        }
+        int top = y + 3 * ROW + 5;
+        int size = Math.max(32, Math.min(87, Math.min(bottom + 18 - top, right - left - 75)));
+        colorPicker = new LobbyColorPicker(f_96547_, left, top, size, right - left);
+        m_142416_(colorPicker.input());
     }
 
     @Override
     public void m_88315_(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         var palette = palette();
         graphics.m_280509_(0, 0, f_96543_, f_96544_, palette.background);
-        graphics.m_280509_(0, 0, f_96543_, 2, palette.accent);
+        if (state.phase() == Lockdown.Phase.LOBBY || state.phase() == Lockdown.Phase.COUNTDOWN) {
+            LobbyBackground.render(graphics, f_96543_, f_96544_, palette.background);
+        }
+        motion.frame();
+        this.mouseX = mouseX;
+        this.mouseY = mouseY;
+        if (state.phase() == Lockdown.Phase.COUNTDOWN) {
+            renderCountdown(graphics);
+            super.m_88315_(graphics, mouseX, mouseY, partialTick);
+            return;
+        }
+        motion.page(graphics, left, content, right, bottom);
         graphics.m_280509_(left - 8, content, left - 7, bottom, palette.border);
-        int statsRow = Math.max(9, Math.min(22, f_96544_ / 23));
-        int statsHeading = f_96544_ < 300 ? 12 : 20;
-        int statsY = navigationY - statsHeading - statsRow * 5 - (f_96544_ < 300 ? 14 : 22);
+        int statsY = content + 6;
         var pose = graphics.m_280168_();
         pose.m_85836_();
         String title = m_96636_().getString();
         int titleWidth = f_96547_.m_92895_(title);
-        int titleBottom = Math.min(statsY, content) - 9;
-        int titleTop = Math.max(6, Math.min(f_96544_ / 6, titleBottom - 34));
-        float titleScale = Math.min((right - menuX) / (float) titleWidth, Math.max(9, titleBottom - titleTop) / 9F);
+        int titleBottom = Math.max(26, content - (page == Page.GAME ? 36 : page == Page.PROFILE ? 20 : 6));
+        if (page == Page.CLASSES || page == Page.BANS) titleBottom = Math.max(24, titleBottom - 61);
+        int titleTop = Math.min(f_96544_ / 6, Math.max(5, titleBottom - 36));
+        int titleRight = right;
+        if (!chatDocked && titleTop < 23) titleRight = Math.min(right, f_96543_ - 181);
+        float titleScale = Math.min((titleRight - menuX) / (float) titleWidth, Math.max(9, titleBottom - titleTop) / 9F);
         int titleY = titleTop + Math.max(0, (titleBottom - titleTop - (int) Math.ceil(titleScale * 9)) / 2);
+        float opening = motion.title();
+        int titleHeight = (int) Math.ceil(titleScale * 9);
+        int middle = titleY + titleHeight / 2;
+        int extent = Math.round(titleHeight * opening / 2);
+        int end = menuX + (int) Math.ceil(titleWidth * titleScale);
+        if (opening < 1) {
+            graphics.m_280509_(menuX, middle, end, middle + 1, LIGHT);
+            graphics.m_280588_(menuX, middle - extent, end, middle + extent + 1);
+        }
         pose.m_252880_(menuX, titleY, 0);
         pose.m_85841_(titleScale, titleScale, 1);
         line(graphics, title, 0, 0, titleWidth, LIGHT);
         pose.m_85849_();
-        renderStats(graphics, statsY, statsRow, statsHeading);
-        if (!chatExpanded) renderContent(graphics);
-        if (chatInput != null) renderChat(graphics);
-        super.m_88315_(graphics, mouseX, mouseY, partialTick);
-
-        String footer = noticeTicks > 0 ? notice : state.locked() ? "" : "Esc · Закрыть меню";
-        if (noticeTicks == 0 && LobbyMusic.current() != null) {
-            footer = "♪ " + LobbyMusic.current().title;
+        if (opening < 1) graphics.m_280618_();
+        if (!chatExpanded && page == Page.PROFILE) motion.stats(graphics, second(), statsY, half(), 13, 14);
+        if (page == Page.GAME && content >= 158 && state.joined()) {
+            var role = teamRole(state.team());
+            if (role != null && !state.stats().extras().selected("POSE:" + role.id()).isEmpty()) {
+                String form = role.hunter ? HunterSkins.form(role, state.stats(), role.defaultForm()) : "";
+                preview.dossier(graphics, role, form, right - 25, content - 66, 22, 0, true);
+            }
         }
-        line(graphics, footer, left, f_96544_ - 11, right - left,
-                noticeTicks > 0 ? palette.accent : MUTED);
+        if (!chatExpanded) {
+            float progress = motion.pageProgress(content, content);
+            pose.m_85836_();
+            pose.m_85837_((1 - progress) * 8, 0, 0);
+            graphics.m_280246_(1, 1, 1, progress);
+            renderContent(graphics);
+            graphics.m_280262_();
+            graphics.m_280246_(1, 1, 1, 1);
+            pose.m_85849_();
+        }
+        if (chatInput != null && (chatDocked || chatExpanded)) renderChat(graphics);
+        if (colorPicker != null) colorPicker.render(graphics, f_96547_);
+        super.m_88315_(graphics, mouseX, mouseY, partialTick);
+        if (!chatExpanded && (page == Page.TIMES || page == Page.RULES)) {
+            schedule.render(graphics, state.rules(), state.minutes(), left, content - 38, right - left, mouseX, mouseY);
+        }
+        if (!chatExpanded && (page == Page.CLASSES || page == Page.BANS)) {
+            int height = Math.min(86, content - titleY - titleHeight - 14);
+            int top = content - height - 6;
+            if (height < 58 && page != Page.BANS) {
+                height = 58;
+                top = content - height - 4;
+            }
+            preview.classes(graphics, state, left, top, right - left, height, mouseX, mouseY,
+                    f_96543_, f_96544_, page != Page.BANS);
+        }
+        if (!chatExpanded && page == Page.SHOP) {
+            shopSkills.render(graphics, f_96547_, mouseX, mouseY);
+        }
+        if (returning != null) {
+            float p = LobbyTransition.ease(LobbyTransition.now() - returnAt, 540);
+            returning.returnToMenu(graphics, left + half() / 2, content - 17, f_96543_, f_96544_, p);
+            if (p >= 1) returning = null;
+        }
+
+        renderFooter(graphics);
+        renderCancelled(graphics);
     }
 
-    private void renderStats(GuiGraphics graphics, int y, int row, int heading) {
-        var stats = state.stats();
-        int width = menuWidth;
-        String rate = stats.rounds() == 0 ? "—"
-                : Math.round(100.0 * (stats.survivorWins() + (long) stats.hunterWins()) / stats.rounds()) + "%";
-        int x = menuX;
-        int right = menuX + width;
-        line(graphics, "Статистика", x, y, width, palette().accent);
-        y += heading;
-        statLine(graphics, "За выжившего", Integer.toString(stats.survivorWins()), x, right, y);
-        statLine(graphics, "За охотника", Integer.toString(stats.hunterWins()), x, right, y + row);
-        statLine(graphics, "Убийства", Integer.toString(stats.kills()), x, right, y + row * 2);
-        statLine(graphics, "Задачи", Integer.toString(stats.tasks()), x, right, y + row * 3);
-        statLine(graphics, "Винрейт", rate, x, right, y + row * 4);
-        String balance = RoundPoints.format(stats.points());
-        String label = "Очки адаптации";
-        if (f_96547_.m_92895_(label) + f_96547_.m_92895_(balance) + 4 > width) label = "Баланс";
-        statLine(graphics, label, balance, x, right, y + row * 5);
+    private void renderFooter(GuiGraphics graphics) {
+        int y = f_96544_ - 16;
+        var current = LobbyMusic.current();
+        if (current != track) {
+            previousTrack = track;
+            track = current;
+            trackAt = LobbyTransition.now();
+            seeking = false;
+        }
+        if (noticeTicks > 0 || current == null) {
+            line(graphics, noticeTicks > 0 ? notice : state.locked() ? "" : "Esc · Закрыть меню",
+                    left, y, right - left, noticeTicks > 0 ? palette().accent : MUTED);
+            return;
+        }
+        int shift = Math.round(11 * LobbyTransition.ease(LobbyTransition.now() - trackAt, 260));
+        graphics.m_280588_(left, y, right, y + 10);
+        if (previousTrack != null && shift < 11) line(graphics, "♪ " + previousTrack.title, left, y - shift, right - left, MUTED);
+        line(graphics, "♪ " + track.title, left, y + 11 - shift, right - left, LIGHT);
+        graphics.m_280618_();
+        double fraction = seeking ? seekFraction : LobbyMusic.progress();
+        graphics.m_280509_(left, y + 11, right, y + 13, 0x99666666);
+        graphics.m_280509_(left, y + 11, left + (int) ((right - left) * fraction), y + 13, LIGHT);
     }
 
-    private void statLine(GuiGraphics graphics, String label, String value, int x, int right, int y) {
-        int valueWidth = f_96547_.m_92895_(value);
-        line(graphics, label, x, y, right - x - valueWidth - 4, MUTED);
-        line(graphics, value, right - valueWidth, y, valueWidth, LIGHT);
+    private void seek(double x) {
+        seekFraction = Math.max(0, Math.min(1, (x - left) / (right - left)));
+    }
+
+    @Override public boolean m_7979_(double x, double y, int button, double dx, double dy) {
+        if (page == Page.EXTRAS && extrasPanel.drag(button, dx)) return true;
+        if (rotating && button == 0) {
+            skinYaw = (skinYaw + (float) dx * 3) % 360;
+            return true;
+        }
+        if (button == 0 && colorPicker != null && colorPicker.move(x, y)) return true;
+        if (!seeking) return super.m_7979_(x, y, button, dx, dy);
+        seek(x);
+        return true;
+    }
+
+    @Override public boolean m_6348_(double x, double y, int button) {
+        if (page == Page.EXTRAS && extrasPanel.release(button)) return true;
+        if (button == 0 && rotating) {
+            rotating = false;
+            return true;
+        }
+        if (button == 0 && colorPicker != null && colorPicker.release()) return true;
+        if (!seeking || button != 0) return super.m_6348_(x, y, button);
+        seeking = false;
+        seek(x);
+        LobbyMusic.seek(f_96541_, seekFraction);
+        return true;
+    }
+
+    private void renderCountdown(GuiGraphics g) {
+        long elapsed = LobbyTransition.now() - countdownAt;
+        if (state.seconds() != countdown) {
+            countdown = state.seconds();
+            countdownAt = LobbyTransition.now();
+            elapsed = 0;
+        }
+        int cx = f_96543_ / 2, cy = f_96544_ / 2;
+        float phase = Math.min(1, elapsed / 1000f);
+        float alpha = Math.min(1, (1 - phase) * 4);
+        var pose = g.m_280168_();
+        pose.m_85836_();
+        pose.m_85837_(cx, cy, 0);
+        float scale = 4 + phase;
+        pose.m_85841_(scale, scale, 1);
+        String digit = Integer.toString(countdown);
+        g.m_280056_(f_96547_, digit, -f_96547_.m_92895_(digit) / 2, -4,
+                Math.max(5, Math.round(255 * alpha)) << 24 | 0xffffff, false);
+        pose.m_85849_();
+        if (state.random() && state.team() != Team.ANY && state.joined()) {
+            boolean hunter = countdown == 3 && elapsed < 610 ? (elapsed / 70) % 2 == 0 : state.team() == Team.HUNTER;
+            String name = hunter ? "Образец" : "Выживший";
+            var icon = new net.minecraft.resources.ResourceLocation("lockdown", "textures/ability/"
+                    + (hunter ? "hunter_strike" : "lab_assistant") + ".png");
+            g.m_280163_(icon, cx - 8, cy + 30, 0, 0, 16, 16, 16, 16);
+            g.m_280056_(f_96547_, name, cx - f_96547_.m_92895_(name) / 2, cy + 52, LIGHT, false);
+        }
+        countdownCover = countdown == 1 ? LobbyTransition.ease(elapsed - 650, 310) : 0;
+        RoundCinematic.corners(g, f_96543_, f_96544_, countdownCover, countdownCover);
+    }
+
+    private void renderCancelled(GuiGraphics g) {
+        long elapsed = LobbyTransition.now() - cancelledAt;
+        if (elapsed >= 480) return;
+        float fade = 1 - LobbyTransition.ease(elapsed, 480);
+        var pose = g.m_280168_();
+        pose.m_85836_();
+        pose.m_85837_(0, 0, 300);
+        g.m_280509_(0, 0, f_96543_, f_96544_, Math.round(100 * fade) << 24);
+        float cover = countdownCover * fade;
+        if (cover > 0) RoundCinematic.corners(g, f_96543_, f_96544_, cover, cover);
+        pose.m_85849_();
     }
 
     private void renderContent(GuiGraphics graphics) {
         switch (page) {
             case GAME -> renderGame(graphics);
+            case PROFILE -> ProfileCard.of(state.stats().extras()).draw(graphics, f_96547_, ownName(), left, content - 14, half(), 27);
+            case EXTRAS -> extrasPanel.render(graphics, mouseX, mouseY);
             case CREATE -> {
                 line(graphics, "Новое лобби", left, content + 5, right - left, LIGHT);
-                String summary = standardCreate ? "6 игроков · до 2 охотников · 25 мин" : "До 20 игроков · длительность 1–60 мин";
-                line(graphics, summary, left, content + 43, right - left, MUTED);
+                String summary = switch (createMode) {
+                    case STANDARD -> "До 6 игроков · 25 мин";
+                    case PLUS -> "До 6 игроков · 40 мин · ×1,5 ОА";
+                    case INFECTION -> "1–2 мимика · 25 мин";
+                    case FREE -> "До 20 игроков · без ОА";
+                };
+                line(graphics, summary, second(), content + 24, half(), MUTED);
             }
             case TIMES -> {
                 line(graphics, "Время от начала раунда", left, content + 3, right - left, LIGHT);
@@ -729,41 +1405,64 @@ final class LobbyScreen extends Screen {
                     line(graphics, TIME_LABELS[i], left, content + 22 + i * ROW, 113, MUTED);
                 }
             }
-            case CLASSES, RULES -> {
-                line(graphics, page == Page.RULES ? "Классы выживших" : "Класс выжившего", left, content, half(), MUTED);
-                line(graphics, page == Page.RULES ? "Классы охотников" : "Класс охотника", second(), content, half(), MUTED);
-                if (page == Page.CLASSES) {
-                    line(graphics, "Выбор виден только вам. Без выбора класс назначается случайно.",
-                            left, content + CLASS_GRID_END + 4, right - left, MUTED);
-                } else {
-                    line(graphics, "Длительность · " + state.minutes() + " мин", left, content + RULES_LABEL_TOP, half(), MUTED);
-                    line(graphics, "Модификаторы", second(), content + RULES_LABEL_TOP, half(), MUTED);
-                    if (state.rules().standard()) {
-                        line(graphics, "Стандарт · задержка 30 с", left, content + RULES_CONTROL_TOP + 2, half(), MUTED);
-                    } else if (!changesRules()) {
-                        line(graphics, "Меняет ведущий", left, content + RULES_CONTROL_TOP + 2, half(), MUTED);
-                        line(graphics, state.random() ? "Роли случайные" : "Роли вручную", left, content + RULES_CONTROL_TOP + ROW + 2, half(), MUTED);
+            case CLASSES, BANS -> {
+                line(graphics, "Классы выживших", left, content, half(), MUTED);
+                line(graphics, "Классы охотников", second(), content, half(), MUTED);
+                if (page == Page.CLASSES && classPages() == 1) {
+                    line(graphics, "Выбор виден только вам", left, content + classGridEnd() + 7, half(), MUTED);
+                }
+            }
+            case RULES -> {
+                line(graphics, "Длительность · " + state.minutes() + " мин", left, content, half(), MUTED);
+                line(graphics, "Режим игры", second(), content, half(), MUTED);
+                int y = content + CLASS_GRID_TOP;
+                if (state.rules().standard()) {
+                    line(graphics, state.rules().infection() ? "Общий спавн" : "Задержка · " + state.rules().hunterDelay() + " с",
+                            left, y + 2, half(), MUTED);
+                    if (state.rules().mode() == RoundRules.Mode.PLUS) {
+                        line(graphics, "Таймеры ×2 · ОА ×1,5", left, y + ROW + 2, half(), MUTED);
                     }
+                } else {
+                    line(graphics, "Очки отключены", second(), y + 4 * ROW + 2, half(), MUTED);
                 }
             }
             case WATCH -> line(graphics, state.watchable().isEmpty() ? "Активных игроков нет" : "Выберите игрока",
                     left, content, right - left, MUTED);
-            case SHOP -> {
-                line(graphics, "Магазин", left, content + 4, right - left, LIGHT);
-                line(graphics, "Очки адаптации · " + RoundPoints.format(state.stats().points()),
-                        left, content + 21, right - left, palette().accent);
-                line(graphics, "Ассортимент появится в одном из следующих обновлений.",
-                        left, content + 37, right - left, MUTED);
+            case SHOP, SKINS -> {
+                if (page == Page.SHOP) {
+                    graphics.m_280509_(second(), content + 35, right, classPreviewBottom(), 0x88000000);
+                    line(graphics, shopRole.label, second() + 6, content + 39, half() - 12, LIGHT);
+                    line(graphics, shopRole.maxHealth() + " ХП · Защита " + shopRole.protection(),
+                            second() + 6, content + 50, half() - 12, MUTED);
+                    String form = shopRole.hunter ? HunterSkins.form(shopRole, state.stats(), shopRole.defaultForm()) : "";
+                    int modelY = classPreviewBottom() - 13;
+                    int modelTop = content + 63;
+                    int size = Math.min(32, Math.max(9, (modelY - modelTop) / 3));
+                    graphics.m_280588_(second() + 2, modelTop, right - 2, modelY + 2);
+                    preview.dossier(graphics, shopRole, form, second() + half() / 2, modelY, size, 180 + skinYaw,
+                            !state.stats().extras().selected("POSE:" + shopRole.id()).isEmpty());
+                    graphics.m_280618_();
+                    line(graphics, "ЛКМ · вращать", second() + 6, classPreviewBottom() - 11, half() - 12, MUTED);
+                } else {
+                    int cx = second() + half() / 2;
+                    graphics.m_280509_(second(), content + 35, right, bottom - 4, 0x88000000);
+                    preview.skin(graphics, skin == null ? skinRole.defaultForm() : skin.form(), cx, bottom - 19,
+                            Math.min(32, half() / 4), skinYaw);
+                    line(graphics, "ЛКМ · вращать", second() + 6, bottom - 15, half() - 8, MUTED);
+                }
+                line(graphics, "Баланс · " + RoundPoints.format(state.stats().balance()), left, content, half(), LIGHT);
+                line(graphics, "Заработано · " + RoundPoints.format(state.stats().points()),
+                        second(), content, half(), MUTED);
             }
             case SETTINGS -> {
                 if (settings == Settings.VOICE) {
                     var connection = de.maxhenkel.voicechat.voice.client.ClientManager.getPlayerStateManager();
                     String status = connection == null || connection.isDisconnected() ? "Голосовой сервер не подключён"
                             : connection.isDisabled() ? "Голосовой чат выключен" : "Голосовой сервер подключён";
-                    line(graphics, status, left, content + 135, right - left, MUTED);
+                    line(graphics, status, left, content + 155, right - left, MUTED);
                 } else if (settings == Settings.KEYS) {
                     line(graphics, "Клавиатура или мышь. Backspace очищает, Esc отменяет.",
-                            left, content + 126, right - left, MUTED);
+                            left, content + (skillPage == 0 ? 204 : 104), right - left, MUTED);
                 }
             }
         }
@@ -778,9 +1477,23 @@ final class LobbyScreen extends Screen {
             line(graphics, "Начало раунда через " + state.seconds() + " сек.", left, content + 5, right - left, LIGHT);
             return;
         }
+        if (state.practice()) {
+            line(graphics, "Полигон · без наград", left, content + 5, half(), LIGHT);
+            return;
+        }
+        if (state.phase() == Lockdown.Phase.LOBBY && !PlayerProgress.owner) {
+            line(graphics, PlayerProgress.mode.label, second(), content - 22, half(), MUTED);
+        }
         if (state.phase() != Lockdown.Phase.LOBBY) {
             line(graphics, state.phase() == Lockdown.Phase.WRAP_UP ? "Раунд завершён" : "Раунд идёт",
                     left, content + 5, right - left, LIGHT);
+            if (state.canWatch()) {
+                line(graphics, "В игре · " + state.watchable().size(), second(), content + 5, half(), MUTED);
+                line(graphics, BindingLabel.of(LobbyClient.WATCH) + " · Выбор игрока",
+                        left, content + 50, half(), MUTED);
+                line(graphics, BindingLabel.of(LobbyClient.MENU) + " · В меню",
+                        left, content + 63, half(), MUTED);
+            }
             return;
         }
         if (!state.joined()) {
@@ -791,16 +1504,34 @@ final class LobbyScreen extends Screen {
         }
         line(graphics, state.random() ? "Роли распределяются случайно" : "Ваша роль в раунде",
                 left, content + 5, half(), LIGHT);
-        line(graphics, "Игроки · " + state.roster().size(), second(), content + 5, half(), LIGHT);
-        line(graphics, (state.rules().standard() ? "Стандарт" : "Свободный") + " · " + state.minutes() + " мин", second(), content + 18, half(), MUTED);
+        line(graphics, "Игроки · " + state.participants(), second(), content + 5, half(), LIGHT);
+        line(graphics, state.rules().mode().label + " · " + state.minutes() + " мин", second(), content + 18, half(), MUTED);
         int rows = Math.max(1, (Math.min(bottom - 2 * ROW, content + 81) - content - 20) / 12 - 1);
         rosterScroll = Math.min(rosterScroll, Math.max(0, state.roster().size() - rows));
-        for (int i = 0; i < rows && i + rosterScroll < state.roster().size(); i++) {
-            String name = state.roster().get(i + rosterScroll);
-            boolean host = name.equals(state.hostName());
-            line(graphics, name + (host ? "  ·  ведущий" : ""), second() + 3, content + 32 + i * 12,
-                    half() - 6, host ? palette().accent : MUTED);
+        motion.roster(graphics, state, second() + 3, content + 32, half() - 6, rows, rosterScroll);
+        if (!state.random()) {
+            Team target = state.team();
+            int col = (half() - GAP * 2) / 3;
+            if (mouseY >= content + 22 && mouseY < content + 39 && mouseX >= left && mouseX < left + half()) {
+                int index = Math.min(2, (mouseX - left) / (col + GAP));
+                target = Team.values()[index];
+            }
+            if (hoveredTeam != target) {
+                hoveredTeam = target;
+                preview.select(teamRole(target), target == state.team());
+            }
+            var role = teamRole(target);
+            int size = Math.min(36, (content - 16) / 2);
+            if (role != null && size > 12) {
+                preview.portrait(graphics, role, second() + half() / 2, content - 44, size, false, false);
+            }
         }
+    }
+
+    private int wrappedLines(List<String> messages) {
+        int count = 0;
+        for (String message : messages) count += f_96547_.m_92923_(label(message), Math.max(1, chatRight - chatLeft - 14)).size();
+        return count;
     }
 
     private List<FormattedCharSequence> chatLines() {
@@ -815,6 +1546,7 @@ final class LobbyScreen extends Screen {
         int top = chatTop + 22;
         int end = chatBottom - ROW - 5;
         graphics.m_280509_(chatLeft, top, chatRight, end, palette().panel);
+        motion.chat(generalChat ? state.generalChat() : state.chat(), generalChat, chatScroll);
         List<FormattedCharSequence> lines = chatLines();
         int maxLines = Math.max(1, (end - top - 8) / 11);
         chatScroll = Math.min(chatScroll, Math.max(0, lines.size() - maxLines));
@@ -824,20 +1556,28 @@ final class LobbyScreen extends Screen {
             return;
         }
         int index = Math.max(0, last - maxLines);
-        int y = end - 4 - (last - index) * 11;
+        int y = end - 4 - (last - index) * 11 + (chatScroll == 0 ? motion.chatOffset() : 0);
+        graphics.m_280588_(chatLeft, top, chatRight, end);
         for (; index < last; index++) {
             graphics.m_280649_(f_96547_, lines.get(index), chatLeft + 7, y, LIGHT, false);
             y += 11;
+        }
+        graphics.m_280618_();
+        if (chatScroll > 0 && motion.unread() > 0) {
+            graphics.m_280509_(chatLeft, end - 16, chatRight, end, 0xee000000);
+            line(graphics, "↓ " + motion.unread() + " новых", chatLeft + 6, end - 12, chatRight - chatLeft - 12, LIGHT);
         }
     }
 
     @Override
     public boolean m_6050_(double mouseX, double mouseY, double delta) {
+        if (!chatExpanded && page == Page.EXTRAS && extrasPanel.scroll(mouseX, mouseY, delta)) return true;
         if (chatInput != null && mouseX >= chatLeft && mouseX < chatRight
                 && mouseY >= chatTop && mouseY < chatBottom - ROW) {
             chatScroll = Math.max(0, chatScroll + (delta > 0 ? 2 : -2));
             return true;
         }
+        if (!chatExpanded && page == Page.SHOP && shopSkills.scroll(f_96547_, mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.GAME && mouseX >= second() && mouseX <= right && mouseY >= content) {
             rosterScroll = Math.max(0, rosterScroll + (delta > 0 ? -1 : 1));
             return true;
@@ -847,23 +1587,50 @@ final class LobbyScreen extends Screen {
 
     @Override
     public boolean m_6375_(double x, double y, int button) {
+        if (state.phase() == Lockdown.Phase.COUNTDOWN) return super.m_6375_(x, y, button);
         if (rebinding == null) {
+            if (button == 0 && !chatExpanded && page == Page.SHOP && shopSkills.click(x, y)) return true;
+            if (button == 0 && !chatExpanded && (page == Page.SKINS || page == Page.SHOP) && x >= second() && x < right
+                    && y >= content + 35 && y < (page == Page.SHOP ? classPreviewBottom() : bottom)) {
+                rotating = true;
+                return true;
+            }
+            if (button == 0 && colorPicker != null && colorPicker.click(x, y)) {
+                m_7522_(null);
+                return true;
+            }
+            if (button == 0 && track != null && noticeTicks == 0 && x >= left && x <= right && y >= f_96544_ - 8) {
+                seeking = true;
+                seek(x);
+                return true;
+            }
+            if (button == 0 && chatInput != null && chatScroll > 0 && motion.unread() > 0
+                    && x >= chatLeft && x < chatRight && y >= chatBottom - ROW - 21 && y < chatBottom - ROW - 5) {
+                chatScroll = 0;
+                return true;
+            }
             if (super.m_6375_(x, y, button)) return true;
+            if (page == Page.EXTRAS && !chatExpanded && extrasPanel.click(x, y, button)) return true;
             if (!canChat() || !LobbyClient.CHAT.m_90830_(button)) return false;
             focusChat();
             return true;
         }
         if (LobbyClient.bindMouse(rebinding, button, f_96541_)) rebinding = null;
-        else notify("Эта кнопка уже занята.");
+        else conflict();
         build();
         return true;
     }
 
     @Override
     public boolean m_7933_(int key, int scan, int modifiers) {
+        if (state.phase() == Lockdown.Phase.COUNTDOWN && key == 256) {
+            cancelReady();
+            return true;
+        }
+        if (state.phase() == Lockdown.Phase.COUNTDOWN) return super.m_7933_(key, scan, modifiers);
         if (rebinding != null) {
             if (key == 256 || LobbyClient.bind(rebinding, key, scan, f_96541_)) rebinding = null;
-            else notify("Эта клавиша уже занята.");
+            else conflict();
             build();
             return true;
         }
@@ -885,6 +1652,7 @@ final class LobbyScreen extends Screen {
             return true;
         }
         if (canChat() && LobbyClient.CHAT.m_90832_(key, scan)
+                && (colorPicker == null || !colorPicker.input().m_142518_())
                 && (durationInput == null || !durationInput.m_142518_())
                 && (chatInput == null || !chatInput.m_142518_())) {
             focusChat();
@@ -900,7 +1668,12 @@ final class LobbyScreen extends Screen {
 
     @Override
     public void m_7379_() {
-        if (!HealthSync.lobby.locked()) super.m_7379_();
+        if (page == Page.EXTRAS) {
+            navigate(extrasReturn);
+            return;
+        }
+        if (page == Page.PROFILE) navigate(Page.GAME);
+        else if (!HealthSync.lobby.locked()) super.m_7379_();
     }
 
     private void publishLan() {
@@ -943,6 +1716,12 @@ final class LobbyScreen extends Screen {
         noticeTicks = 120;
     }
 
+    private void conflict() {
+        conflict = LobbyClient.conflict;
+        conflictAt = LobbyTransition.now();
+        notify("Клавиша занята · " + BindingLabel.of(conflict));
+    }
+
     private static void send(Action action, int value) {
         HealthSync.request(action, value, "");
     }
@@ -951,12 +1730,13 @@ final class LobbyScreen extends Screen {
         return Component.m_237113_(value);
     }
 
-    static LobbyPreferences.Palette palette() {
-        return LobbyPreferences.get().palette;
+    static LobbyPreferences.Theme palette() {
+        return LobbyPreferences.get().theme();
     }
 
-    private Button button(int x, int y, int width, String text, boolean enabled, boolean selected, Runnable action) {
+    Button button(int x, int y, int width, String text, boolean enabled, boolean selected, Runnable action) {
         var widget = new FlatButton(x, y, width, text, selected, action);
+        widget.owner = this;
         widget.f_93623_ = enabled;
         return m_142416_(widget);
     }
@@ -966,7 +1746,17 @@ final class LobbyScreen extends Screen {
     }
 
     static final class FlatButton extends Button {
+        private LobbyScreen owner;
         private final boolean selected;
+        private Lockdown.Role role;
+        boolean locked;
+        String price;
+        private LobbyProtocol.RoomInfo room;
+        private KeyMapping binding;
+        private LobbyPreferences.Palette paletteChoice;
+        private boolean countdownControl, profile, weekly;
+        boolean fit;
+        private long hoveredAt, pressedAt;
 
         FlatButton(int x, int y, int width, String text, boolean selected, Runnable action) {
             this(x, y, width, 17, text, selected, action);
@@ -980,23 +1770,96 @@ final class LobbyScreen extends Screen {
         @Override
         protected void m_87963_(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             var palette = palette();
+            if (room != null) {
+                ProfileCard.room(graphics, net.minecraft.client.Minecraft.m_91087_().f_91062_, room.title(),
+                        room.watchable() ? "Наблюдать" : room.playing() ? "Подготовка" : room.size() >= room.capacity() ? "Заполнено" : "Войти",
+                        room.theme(), m_252754_(), m_252907_(), m_5711_(), m_93696_() && f_93623_);
+                return;
+            }
             int x = m_252754_();
             int y = m_252907_();
             int width = m_5711_();
+            if (weekly) {
+                owner.renderWeekly(graphics, this, x, y, width, m_93694_());
+                return;
+            }
+            if (profile) {
+                var font = owner.f_96547_;
+                ProfileCard.of(owner.state.stats().extras()).draw(graphics, font, owner.ownName(), x, y, width, m_93694_());
+                if (m_93696_()) graphics.m_280509_(x, y + m_93694_() - 1, x + width, y + m_93694_(), palette.accent);
+                return;
+            }
             boolean hot = f_93623_ && m_93696_();
+            long time = LobbyTransition.now();
+            if (!hot) hoveredAt = 0;
+            else if (hoveredAt == 0) hoveredAt = time;
+            float hover = hot ? LobbyTransition.ease(time - hoveredAt, 105) : 0;
+            boolean nav = owner != null && x == owner.menuX;
+            boolean outgoing = owner != null && owner.motion.outgoing();
+            float show = owner == null ? 1 : nav ? owner.motion.buttonProgress(y, owner.navigationY)
+                    : outgoing || x >= owner.left && x < owner.right ? owner.motion.opacity(y, owner.content) : 1;
+            var pose = graphics.m_280168_();
+            pose.m_85836_();
+            pose.m_85837_(nav || outgoing ? 0 : (1 - show) * 8, nav ? (1 - show) * 14 : 0, 0);
+            graphics.m_280246_(1, 1, 1, show);
+            boolean collision = binding != null && (binding == owner.rebinding || binding == owner.conflict)
+                    && time - owner.conflictAt < 1400;
+            if (!outgoing && role != null && m_93696_() && owner.page != Page.SHOP) owner.preview.select(role, false);
+            if (time - pressedAt < 140) y += Math.round(2 * (1 - LobbyTransition.ease(time - pressedAt, 140)));
             int height = m_93694_();
-            int fill = ((hot ? palette.border : palette.panel) & 0x00ffffff) | (hot ? 0x98000000 : 0x65000000);
+            int fill = countdownControl ? (hot ? 0xcf232323 : 0x99000000)
+                    : ((hot ? palette.border : palette.panel) & 0x00ffffff) | (hot ? 0x98000000 : 0x65000000);
             graphics.m_280509_(x, y, x + width, y + height, fill);
-            int outline = ((selected || hot ? palette.accent : LobbyScreen.MUTED) & 0x00ffffff)
-                    | (selected || hot ? 0x65000000 : 0x26000000);
+            boolean marked = paletteChoice == null ? selected : LobbyPreferences.get().palette == paletteChoice;
+            int outline = ((marked || hot ? palette.accent : LobbyScreen.MUTED) & 0x00ffffff)
+                    | (marked || hot ? 0x65000000 : 0x26000000);
             graphics.m_280509_(x, y, x + width, y + 1, outline);
             graphics.m_280509_(x, y + height - 1, x + width, y + height, outline);
             graphics.m_280509_(x, y + 1, x + 1, y + height - 1, outline);
             graphics.m_280509_(x + width - 1, y + 1, x + width, y + height - 1, outline);
+            if (hover > 0) graphics.m_280509_(x + 2, y + 4, x + 3, y + height - 4, LIGHT);
+            if (collision) graphics.m_280509_(x, y + height - 2, x + width, y + height, LIGHT);
             var font = net.minecraft.client.Minecraft.m_91087_().f_91062_;
-            String text = font.m_92834_(m_6035_().getString(), Math.max(1, width - 10));
-            graphics.m_280056_(font, text, x + 6, y + (height - 8) / 2,
-                    !f_93623_ ? 0xff777e83 : selected ? palette.accent : LIGHT, false);
+            int reserve = paletteChoice == null ? 13 : 24;
+            if (price != null) {
+                int px = x + width - 5 - font.m_92895_(price);
+                int py = y + (height - 8) / 2;
+                graphics.m_280056_(font, price, px, py, locked ? LIGHT : palette.accent, false);
+                if (locked) {
+                    graphics.m_280509_(px - 10, py + 3, px - 4, py + 8, LIGHT);
+                    graphics.m_280509_(px - 9, py, px - 5, py + 4, LIGHT);
+                    graphics.m_280509_(px - 8, py + 1, px - 6, py + 3, 0xff171717);
+                }
+                reserve += width - (px - x) + (locked ? 10 : 0);
+            }
+            String raw = m_6035_().getString();
+            int available = Math.max(1, width - reserve);
+            int color = !f_93623_ ? 0xff777e83 : marked ? palette.accent : LIGHT;
+            int textX = x + 6 + Math.round(3 * hover);
+            if (fit && font.m_92895_(raw) > available) {
+                float scale = available / (float) font.m_92895_(raw);
+                pose.m_85836_();
+                pose.m_252880_(textX, y + (height - 8 * scale) / 2, 0);
+                pose.m_85841_(scale, scale, 1);
+                graphics.m_280056_(font, raw, 0, 0, color, false);
+                pose.m_85849_();
+            } else {
+                graphics.m_280056_(font, font.m_92834_(raw, available), textX, y + (height - 8) / 2, color, false);
+            }
+            if (paletteChoice != null) {
+                int rgb = paletteChoice == LobbyPreferences.Palette.CUSTOM
+                        ? 0xff000000 | LobbyPreferences.get().customColor() : paletteChoice.theme.accent;
+                graphics.m_280509_(x + width - 11, y + 5, x + width - 4, y + height - 5, rgb);
+            }
+            if (!outgoing && role != null && owner.page != Page.SHOP) owner.preview.stripe(graphics, role, owner.state.banned(role), x, y, width, height);
+            graphics.m_280262_();
+            graphics.m_280246_(1, 1, 1, 1);
+            pose.m_85849_();
+        }
+
+        @Override public void m_5716_(double x, double y) {
+            pressedAt = LobbyTransition.now();
+            super.m_5716_(x, y);
         }
     }
 

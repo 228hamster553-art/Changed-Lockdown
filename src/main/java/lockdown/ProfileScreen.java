@@ -77,7 +77,7 @@ final class ProfileScreen extends Screen {
         line(graphics, exit.state(), x + 5, y + 16, width - 10, exit.ready() ? LIGHT : MUTED);
         int row = y + 28;
         for (var requirement : exit.requirements()) {
-            line(graphics, requirement.text(), x + 5, row, width - 10, requirement.done() ? LIGHT : MUTED);
+            line(graphics, requirement.text(), x + 5, row, width - 10, requirement.damaged() ? 0xffff5454 : requirement.done() ? LIGHT : MUTED);
             row += 10;
         }
     }

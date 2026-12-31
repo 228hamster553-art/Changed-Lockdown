@@ -23,9 +23,13 @@ final class HunterLunge {
     ServerPlayer grabTarget;
 
     HunterLunge(ServerPlayer hunter, HunterAbility.Skill skill) {
+        this(hunter, skill, skill == HunterAbility.Skill.GRAB ? 1 : 2);
+    }
+
+    HunterLunge(ServerPlayer hunter, HunterAbility.Skill skill, double distance) {
         this.skill = skill;
         steps = skill == HunterAbility.Skill.GRAB ? 4 : 6;
-        stepLength = (skill == HunterAbility.Skill.GRAB ? 1.0 : 2.0) / steps;
+        stepLength = distance / steps;
         double yaw = Math.toRadians(hunter.m_146908_());
         forward = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
     }

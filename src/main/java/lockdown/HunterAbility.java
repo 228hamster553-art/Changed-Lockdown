@@ -16,7 +16,7 @@ import net.minecraftforge.registries.RegistryObject;
 
 public final class HunterAbility extends SimpleAbility {
     public enum Skill {
-        GRAB(15), STRIKE(10), SCENT(150), PASSAGE(20);
+        GRAB(15), STRIKE(10), SCENT(150), PASSAGE(20), SHARD(20), SOFTEN(0);
 
         final int cooldownSeconds;
 

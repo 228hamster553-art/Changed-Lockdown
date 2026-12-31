@@ -95,14 +95,14 @@ final class StandardObjectives {
     boolean hasPower(int needed) { return generators >= needed; }
     boolean hasWaterRoute() { return pumpsPlaced >= 2 && panelsPlaced >= 2; }
     boolean hasBoxes() { return !unopened.isEmpty(); }
-    boolean canUseRupture(int elapsed) {
-        return fissurePlaced && (pouredAt >= 0 || elapsed <= 10 * RoundRules.MINUTE);
+    boolean canUseRupture(int elapsed, RoundRules rules) {
+        return fissurePlaced && (pouredAt >= 0 || elapsed <= rules.pouringDeadline());
     }
 
     int repairedPumps() { return pumps.size(); }
     int repairedPanels() { return panels.size(); }
     boolean reagentPoured() { return pouredAt >= 0; }
-    boolean ruptureReady(int elapsed) { return pouredAt >= 0 && elapsed >= pouredAt + 10 * RoundRules.MINUTE; }
+    boolean ruptureReady(int elapsed, RoundRules rules) { return pouredAt >= 0 && elapsed >= pouredAt + rules.reactionTime(); }
 
     private static boolean near(ServerPlayer player, GlobalPos pos) {
         BlockPos at = pos.m_122646_();
@@ -138,8 +138,8 @@ final class StandardObjectives {
         } else if (!rules.standard()) {
             message(player, "Объект доступен в стандартном режиме.");
         } else if (fissure) {
-            if (pouredAt >= 0) message(player, "Реагент залит. Разлом откроется на 20-й минуте.");
-            else if (elapsed > 10 * RoundRules.MINUTE) message(player, "Поздно заливать реагент.");
+            if (pouredAt >= 0) message(player, "Реагент залит. Разлом откроется на " + rules.opensAt(ExitSite.Kind.RUPTURE) / RoundRules.MINUTE + "-й минуте.");
+            else if (elapsed > rules.pouringDeadline()) message(player, "Поздно заливать реагент.");
             else {
                 int slot = find(player, RoundItems.REAGENT.get());
                 if (slot < 0) message(player, "Нужен реагент из газовой или водной зоны.");
@@ -148,7 +148,7 @@ final class StandardObjectives {
                     player.m_150109_().m_6596_();
                     pouredAt = elapsed;
                     Lockdown.objectiveCompleted(player, RoundPoints.Task.REAGENT);
-                    message(player, "Реагент залит. Разлом откроется на 20-й минуте.");
+                    message(player, "Реагент залит. Разлом откроется на " + rules.opensAt(ExitSite.Kind.RUPTURE) / RoundRules.MINUTE + "-й минуте.");
                 }
             }
         } else if ((pump ? pumps : panels).contains(point)) {
@@ -179,6 +179,7 @@ final class StandardObjectives {
         }
         if (random.m_188500_() * 100 < Lockdown.labCardBonus(player, elapsed)) {
             giveCard(player, level, nextCard(level), found);
+            RoundExtras.event(player, "lab_card");
         }
         message(player, "Найдено · " + String.join(" · ", found));
     }

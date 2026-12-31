@@ -8,18 +8,20 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 
-final class LobbyMusic {
+public final class LobbyMusic {
     enum Track {
-        SKYLINE("SKYLINE", "skyline"),
-        NIGHTSHADE("rangerbts — nightshade", "nightshade"),
-        BUBBLE_BLUE("MiatriSs — Bubble Blue (Instrumental)", "bubble_blue"),
-        PLEASE_HOLD("please hold", "please_hold"),
-        STARGAZE("tohomoko — Stargaze", "stargaze");
+        SKYLINE("SKYLINE", "skyline", 179.99),
+        NIGHTSHADE("rangerbts — nightshade", "nightshade", 124.99),
+        BUBBLE_BLUE("MiatriSs — Bubble Blue (Instrumental)", "bubble_blue", 94.51),
+        PLEASE_HOLD("please hold", "please_hold", 103.99),
+        STARGAZE("tohomoko — Stargaze", "stargaze", 204.91);
 
         final String title;
         final ResourceLocation sound;
+        final double seconds;
 
-        Track(String title, String path) {
+        Track(String title, String path, double seconds) {
+            this.seconds = seconds;
             this.title = title;
             this.sound = new ResourceLocation("lockdown", "lobby." + path);
         }
@@ -31,7 +33,27 @@ final class LobbyMusic {
 
     private static int next;
     private static int grace;
-    private static LobbySound playing;
+    private static volatile LobbySound playing;
+    private static double offset;
+    private static long started;
+
+    static double progress() {
+        var current = playing;
+        if (current == null) return 0;
+        return Math.min(1, (current.offset + (LobbyTransition.now() - started) / 1000.0) / current.track.seconds);
+    }
+
+    static void seek(Minecraft client, double fraction) {
+        if (playing == null) return;
+        offset = Math.max(0, Math.min(.995, fraction)) * playing.track.seconds;
+        stop(client, true);
+        tick(client, true);
+    }
+
+    public static double streamOffset(ResourceLocation file) {
+        var current = playing;
+        return current != null && file.equals(current.m_5891_().m_119790_()) ? current.offset : 0;
+    }
 
     static Track current() {
         return playing == null ? null : playing.track;
@@ -76,7 +98,9 @@ final class LobbyMusic {
             Track track = tracks[next];
             next = (next + 1) % tracks.length;
             if (!track.enabled()) continue;
-            playing = new LobbySound(track);
+            playing = new LobbySound(track, offset);
+            offset = 0;
+            started = LobbyTransition.now();
             manager.m_120367_(playing);
             grace = 20;
             return;
@@ -86,9 +110,12 @@ final class LobbyMusic {
     private static final class LobbySound extends AbstractTickableSoundInstance {
         final Track track;
 
-        LobbySound(Track track) {
+        final double offset;
+
+        LobbySound(Track track, double offset) {
             super(SoundEvent.m_262824_(track.sound), SoundSource.MUSIC, RandomSource.m_216327_());
             this.track = track;
+            this.offset = offset;
             f_119582_ = true;
             f_119580_ = SoundInstance.Attenuation.NONE;
             m_7788_();

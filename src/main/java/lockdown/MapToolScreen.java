@@ -103,6 +103,10 @@ final class MapToolScreen extends Screen {
     }
 
     private void choose(MapTools.Tool tool) {
+        if (tool == MapTools.Tool.VENT) {
+            f_96541_.m_91152_(new VentConfigScreen(f_96541_.f_91074_.m_21205_()));
+            return;
+        }
         HealthSync.request(LobbyProtocol.Action.MAP_TOOL, tool.ordinal(), "");
         m_7379_();
     }

@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "lockdown.mixin",
   "compatibilityLevel": "JAVA_17",
-  "mixins": ["VariantAbilitiesMixin", "ChangedMeleeMixin", "GrabOnlyMixin", "GrabDescriptionMixin", "InfectionProgressMixin", "StaminaSprintMixin", "StumblePoseMixin", "PlayerJumpMixin", "JumpMovementMixin", "GrabPacketMixin", "SpawnTeleportAccessor", "ReaderDoorPowerMixin", "ReaderDoorSensorMixin", "ManualItemPickupMixin"],
-  "client": ["StalkerShadowMixin", "StaminaClientMixin", "ScentOutlineMixin", "ChatScreenAccessor", "LungeClientMixin", "VoiceHudMixin", "DropRenderMixin", "ManualItemPickupMixin$TargetableItem"],
+  "mixins": ["ArenaLightEngineMixin", "SurvivorDuctMixin", "VentChunksMixin", "VentTrackingMixin", "SoftenMixin", "DeathMessageMixin", "VariantAbilitiesMixin", "ChangedMeleeMixin", "GrabOnlyMixin", "GrabDescriptionMixin", "InfectionProgressMixin", "StaminaSprintMixin", "StumblePoseMixin", "PlayerJumpMixin", "JumpMovementMixin", "GrabPacketMixin", "SpawnTeleportAccessor", "ReaderDoorPowerMixin", "ReaderDoorSensorMixin", "ManualItemPickupMixin"],
+  "client": ["VisionBlurMixin", "ArenaSpriteMixin", "ArenaSpriteMixin$Images", "ArenaLightModelMixin", "RageHandsMixin", "MedicVeilMixin", "MedicOutlineMixin", "StimFirstPersonMixin", "StimPlayerModelMixin", "StimHeldItemMixin", "DuctPlayerModelMixin", "BatonRenderMixin", "LobbyAudioMixin", "GuiTitleAccessor", "RoleTitleScaleMixin", "MimicSkinMixin", "AbilityWheelKeyMixin", "StalkerShadowMixin", "StaminaClientMixin", "ScentOutlineMixin", "ChatScreenAccessor", "LungeClientMixin", "VoiceHudMixin", "DropRenderMixin", "ManualItemPickupMixin$TargetableItem"],
   "injectors": { "defaultRequire": 1 }
 }

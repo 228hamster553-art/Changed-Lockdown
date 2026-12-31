@@ -1,20 +1,64 @@
 # Задача | последовательность методов
+Фон меню|LobbyScreen.m_88315_ LobbyBackground.render LobbyBackground.Clip.draw LobbyBackground.Frames.at LobbyClient.tick LobbyBackground.stop
 Создание лобби|LobbyScreen.buildCreate HealthSync.request Lockdown.lobbyRequest LobbyRoom.handle
-Начало раунда|LobbyRoom.start Lockdown.startLobby Lockdown.start Lockdown.prepareSpawns Lockdown.begin Lockdown.launchRound
+Готовность|LobbyScreen.buildGame HealthSync.request LobbyRoom.handle LobbyRoom.start Lockdown.cancelCountdown Lockdown.begin LobbyRoom.send LobbyMotion.roster
+Анимации меню|LobbyScreen.navigate LobbyMotion.changePage LobbyScreen.m_88315_ LobbyMotion.page LobbyMotion.stats
+Палитра меню|LobbyScreen.buildPalette LobbyColorPicker.click LobbyColorPicker.typed LobbyPreferences.selectColor LobbyPreferences.save
+Классы|LobbyScreen.buildClasses LobbyPreview.select LobbyPreview.classes LobbyPreview.portrait
+Расписание|LobbyScreen.m_88315_ LobbySchedule.render RoundRules.opensAt ExitStatus.evaluate
+Перемотка|LobbyScreen.m_6348_ LobbyMusic.seek LobbyAudioMixin.lockdown$seek
+Проверка голоса|LobbyScreen.testVoice LobbyVoiceTest.start IntercomRadio.filter
+Переходы|LobbyScreen.renderCountdown LobbyTransition.enterGame LobbyTransition.reveal RoundCinematic.corners
+Возвращение|RoundCinematic.tick LobbyScreen.m_88315_ RoundCinematic.returnToMenu LobbyMotion.stats
+Инфекция|LobbyRoom.handle RoundRules.allows Lockdown.prepareSpawns Lockdown.launchRound RoleTitle.show Lockdown.mimicAbsorb Lockdown.throwShard Lockdown.shardImpact
+Начало раунда|Lockdown.canManageLobby LobbyRoom.start Lockdown.startLobby Lockdown.start Lockdown.prepareSpawns ArenaSetup.chooseSpawn ArenaSetup.Point.safeFor Lockdown.begin Lockdown.launchRound
 Параллельные игры|Lockdown.reserveArena ArenaInstance.copy Lockdown.tickRound Lockdown.finish
 Стамина и усталость|Lockdown.updatePhysicalState Stamina.update Stamina.advance RoundHud.renderStamina
 Здоровье и броня|Lockdown.roundHit Lockdown.takeSegment Lockdown.Vitals.sync RoundHud.render
+Оспариваемое ХП|Lockdown.shardImpact Lockdown.applyContestedHit Lockdown.takeSegments CombatState.unstableCount Lockdown.Vitals.sync RoundHud.render
 Удар и захват|Lockdown.hunterSkill Lockdown.updateLunges Lockdown.attachGrab Lockdown.updateGrabs
 Способности классов|Lockdown.ability Lockdown.startCooldown Lockdown.syncProfile RoundHud.renderAbility
 Генератор и скилчек|Lockdown.lockAccessDoors GeneratorObjective.use GeneratorObjective.tick GeneratorDisplay.squareCheck GeneratorDisplay.keyEvent GeneratorDisplay.answer HealthSync.generatorInput Lockdown.generatorInput GeneratorObjective.input GeneratorCheck.grade GeneratorObjective.finishCheck
-Лифты, вентили и провода|ExitObjective.use StandardObjectives.use DeviceGame.Session.beginStage DeviceGame.Session.advance DeviceGame.Session.input DeviceDisplay.render
+Лифты, вентили и провода|ExitObjective.use StandardObjectives.use DeviceGame.Session.advance DeviceGame.Session.beginCheck DeviceGame.Session.failCheck DeviceGame.Session.finishCheck DeviceGame.Session.input LiftBoard.Repair.turn LiftBoard.Sabotage.click RoundHud.scrollHotbar DeviceDisplay.scrollValve GeneratorDisplay.onGenerator GeneratorDisplay.worldPanel GeneratorDisplay.repairBar DeviceDisplay.render WaterPanel.solvable WaterPanel.tick WaterPanel.input DeviceScreen.m_88315_ DeviceScreen.water
 Выходы и победа|RoundRules.opensAt ExitObjective.tick ExitStatus.evaluate ExitStatus.open Lockdown.escape Lockdown.checkWin Lockdown.conclude
 Требования выходов|ExitObjective.tick ExitStatus.evaluate HealthSync.exits RoundHud.renderExits ProfileScreen.renderExit
 Коробки и ключ-карты|StandardObjectives.inspectArena StandardObjectives.search StandardObjectives.nextCard StandardObjectives.giveCard
-Очки за побег|ExitObjective.tick Lockdown.evacuate Lockdown.escape RoundPoints.escape Lockdown.award WorldStats.addPoints LobbyScreen.renderStats
+Очки за побег|ExitObjective.tick Lockdown.evacuate Lockdown.escape RoundPoints.escape Lockdown.award WorldStats.addPoints LobbyMotion.stats
 Очки за задачи|GeneratorObjective.tick Lockdown.generatorStarted RoundPoints.generatorShares Lockdown.objectiveCompleted Lockdown.award WorldStats.addPoints RoundHud.render
+Сводка и анимация|Lockdown.eliminate RoundReport.death Lockdown.conclude RoundReport.summary HealthSync.scene RoundCinematic.show RoundCinematic.freezeWorld RoundCinematic.frames RoundCinematic.reveal RoundCinematic.m_88315_ RoundCinematic.tick Lockdown.finish
+Наблюдение|LobbyScreen.buildGame Lockdown.lobbyRequest Lockdown.joinSpectator Lockdown.spectate LobbyScreen.buildWatch Lockdown.watch Lockdown.stopWatching
 Очки за убийство|Lockdown.eliminate RoundPoints.kill Lockdown.award WorldStats.addPoints
-Лут на полу|FloorLootSpawns.reset Lockdown.openLoot RoundHud.renderLootHint
+Лут на полу|FloorLootSpawns.reset Lockdown.markPlayerDrop ManualItemPickupMixin.lockdown$skipTouchPickup Lockdown.manualPickup Lockdown.openLoot RoundHud.canTargetLoot RoundHud.renderLootHint
 Кейпады и двери|MapTools.use AccessControl.changeLink AccessControl.setZone AccessControl.setDoor
-Строительство карты|MapToolScreen.choose MapTools.use MapTools.useOnFloor ArenaSetup.markPoint
-Микрофон и громкоговорители|Intercom.use Intercom.select Intercom.relay
+Строительство карты|Lockdown.canEdit Lockdown.editorRequest Lockdown.edit MapToolScreen.choose MapTools.use MapTools.useOnFloor ArenaSetup.markPoint
+Смягчение и вентиляция|Ventilation.enter Lockdown.hunterSkill Ventilation.toggle VentScreen.select Ventilation.choose Ventilation.tick VentTransition.render
+Люки карты|VentConfigScreen.m_7856_ MapTools.configureVent VentNetwork.edit VentNetwork.entrances VentNetwork.install
+Микрофон и громкоговорители|Intercom.use Intercom.relay LobbyVoice.sameRoom IntercomRadio.process IntercomRadio.filter
+Изоляция голосового чата|LobbyRoom.add LobbyRoom.remove LobbyVoice.join LobbyVoice.leave Intercom.registerEvents LobbyVoice.filter
+Дубинка охранника|Lockdown.batonAttack RoundItems.setBatonHits RoundItems.batonCharge BatonVisuals.render Lockdown.endBaton
+Выжившие в вентиляции|Lockdown.toggleCrawl Lockdown.survivorVentCrawl SurvivorDuctMixin.lockdown$hatchCollision DuctCrawl.occupiedDuct DuctCrawl.openHatchAhead DuctPlayerModelMixin.lockdown$scaleCrawlingPlayer
+Урон в вентиляции|Lockdown.hunterInDuct VentNetwork.nearbyDucts Ventilation.pressureHit Lockdown.applyContestedHit
+Стимулятор лаборанта|Lockdown.ability RoundItems.Stimulant.m_7203_ Lockdown.stimItemReady StimInjection.begin Lockdown.tickInjection RoundItems.emptyStimulantInHand StimVisuals.frame StimArmPose.pose StimVisuals.placeSyringe
+Скорость охотников|Lockdown.updatePhysicalState Stamina.equalizeHunterBaseSpeed Stamina.setSpeed
+Медик|Lockdown.toggleMedicSyringe Lockdown.startMedicInjection Lockdown.completeTreatment Lockdown.notifyMedics Lockdown.tickMedic MedicState.tickVeil
+Мелоди и бумбокс|MelodyScreen.apply Lockdown.toggleMelody Lockdown.melodyHit MelodyState.hit Lockdown.tickMelodies MelodyClient.draw MelodyAudio.receive
+Навыки классов|LobbyClient.directAbility LobbyRoom.handle Lockdown.useClassSkill Hunt.use Hunt.tick RoundHud.renderSkills
+Классовые удары|Lockdown.hunterSkill Hunt.strike Lockdown.updateLunges Hunt.hit Lockdown.applyContestedHit Lockdown.takeSegments
+Инженер и Проводник|Hunt.use GeneratorObjective.bypass GeneratorObjective.tick GeneratorCheck.grade GeneratorDisplay.render
+Проклятый|Hunt.cursed Lockdown.takeSegments Hunt.protect Lockdown.completeTreatment Stamina.advance
+Описание класса|LobbyScreen.buildClasses LobbyPreview.classes ClassGuide.entries
+Сумрак|Hunt.ghost ArenaLights.start ArenaLights.apply ArenaLightEngineMixin.lockdown$emission ArenaLightVisual.receive ArenaLightVisual.off ArenaLights.stop
+Светочувствительность Призрака|ArenaLights.apply Hunt.bodyLight Hunt.ghostTick Hunt.updateGhostLight HealthSync.hunt ConcussionBlur.render VisionBlurMixin.lockdown$blurWorld
+Эффекты попадания|Lockdown.takeSegments Lockdown.applyContestedHit HitParticles.burst
+Кровавый след Одержимого|Adrenaline.observe Adrenaline.pursuers Lockdown.scanAdrenaline Hunt.State.startBloodChase Hunt.hit Hunt.bloodTick Hunt.recordBloodTrail Hunt.possessed Hunt.startRewind Hunt.movement
+Заряды крови на HUD|Hunt.hud HealthSync.hunt RoundHud.drawHuntInfo RoundHud.drawBloodDrop RoundHud.renderSkills RoundHud.drawBloodCost
+Рисование кровавого следа|Hunt.recordBloodTrail Hunt.syncBloodTrail Hunt.addBloodMarks HealthSync.bloodTrail BloodTrailRenderer.draw
+Магазин|LobbyScreen.shopTabs LobbyScreen.buildShop ShopSkills.layout LobbyExtras.shop LobbyPreview.dossier LobbyRoom.handle WorldStats.buy LobbyProtocol.Stats.balance LobbyRoom.start LobbyRoom.assign
+Ловушка Трапера|Hunt.traps Hunt.syncTraps TrapView.Puddle.radius TrapRenderer.draw TrapRenderer.floor TrapRenderer.wrap
+Игра+|LobbyScreen.buildRules LobbyRoom.handle RoundRules.pace RoundRules.opensAt GeneratorObjective.tick DeviceGame.tick Lockdown.award
+Скины|LobbyScreen.buildSkins LobbyPreview.skin LobbyRoom.handle WorldStats.buySkin WorldStats.select Lockdown.selectedForm
+Прогресс|ProgressScreen.m_7856_ WorldStats.choose WorldStats.connect WorldStats.change PlayerProgress.apply WorldStats.confirm
+Оформление|LobbyExtras.shop ExtrasCatalog.find WorldStats.buyExtra WorldStats.equipExtra ProfileCard.draw ProfileCard.room CardArt.panel CardArt.frame CardArt.seal
+Полигон|LobbyExtras.dossier Lockdown.practice Lockdown.spawnPracticeTarget
+Трофеи и архив|RoundExtras.event WorldStats.event ProfileExtras.event LobbyExtras.archive
+Операции недели|WorldStats.operations ProfileExtras.rotate ProfileExtras.event LobbyExtras.renderWeek

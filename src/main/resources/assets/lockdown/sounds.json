@@ -3,5 +3,9 @@
   "lobby.nightshade": {"sounds":[{"name":"lockdown:lobby/nightshade","stream":true}]},
   "lobby.bubble_blue": {"sounds":[{"name":"lockdown:lobby/bubble_blue","stream":true}]},
   "lobby.please_hold": {"sounds":[{"name":"lockdown:lobby/please_hold","stream":true}]},
-  "lobby.stargaze": {"sounds":[{"name":"lockdown:lobby/stargaze","stream":true}]}
+  "lobby.stargaze": {"sounds":[{"name":"lockdown:lobby/stargaze","stream":true}]},
+  "melody.speed": {"sounds":[{"name":"lockdown:melody/speed","attenuation_distance":23,"stream":true}]},
+  "melody.slow": {"sounds":[{"name":"lockdown:melody/slow","attenuation_distance":23,"stream":true}]},
+  "melody.recharge": {"sounds":[{"name":"lockdown:melody/cooldown","attenuation_distance":23,"stream":true}]},
+  "melody.stamina": {"sounds":[{"name":"lockdown:melody/stamina","attenuation_distance":23,"stream":true}]}
 }

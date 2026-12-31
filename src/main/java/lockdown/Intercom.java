@@ -2,7 +2,10 @@ package lockdown;
 
 import de.maxhenkel.voicechat.api.ForgeVoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.events.EntitySoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent;
+import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -41,9 +44,8 @@ public final class Intercom implements VoicechatPlugin {
     static final RegistryObject<Block> SPEAKER = BLOCKS.register("intercom_speaker",
             () -> new Device(ChangedBlocks.SPEAKER));
     private static final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
-    private record Session(ServerLevel level, BlockPos microphone, Set<BlockPos> speakers, UUID stream) {}
-    private record Selection(ServerLevel level, BlockPos microphone, UUID token, long expires) {}
-    private static final Map<UUID, Selection> pending = new HashMap<>();
+    private record Session(ServerLevel level, ArenaInstance arena, BlockPos microphone, UUID stream,
+                           IntercomRadio radio) {}
 
     static void register(IEventBus bus) {
         BLOCKS.register(bus);
@@ -123,6 +125,12 @@ public final class Intercom implements VoicechatPlugin {
         return level.m_8895_().m_164861_(Wiring::new, Wiring::new, "lockdown_intercom");
     }
 
+    static void linkTrainingDevices(ServerLevel level, BlockPos microphone, BlockPos... speakers) {
+        var wiring = wiring(level);
+        wiring.links.put(microphone, new LinkedHashSet<>(java.util.List.of(speakers)));
+        wiring.m_77762_();
+    }
+
     static boolean use(ServerPlayer player, ServerLevel level, BlockPos pos) {
         var block = level.m_8055_(pos);
         boolean mic = block.m_60713_(MICROPHONE.get());
@@ -155,74 +163,54 @@ public final class Intercom implements VoicechatPlugin {
         }
         if (!mic) return true;
         if (player.m_5833_() || !player.m_6084_()) return true;
+        var current = sessions.get(id);
+        if (current != null && current.level == level && current.microphone.equals(pos)) {
+            sessions.remove(id).radio.close();
+            hint(player, "Интерком выключен");
+            return true;
+        }
         var arena = Lockdown.arena(player);
-        List<BlockPos> available = wiring.links.getOrDefault(arena.original(pos), Set.of()).stream()
+        long available = wiring.links.getOrDefault(arena.original(pos), Set.of()).stream()
                 .map(arena::at)
                 .filter(speaker -> level.m_8055_(speaker).m_60713_(SPEAKER.get()))
-                .limit(MAX_SPEAKERS).toList();
-        if (available.isEmpty()) {
+                .limit(MAX_SPEAKERS).count();
+        if (available == 0) {
             hint(player, "Привяжите громкоговоритель к микрофону");
             return true;
         }
-        Session current = sessions.get(id);
-        Set<BlockPos> selected = current != null && current.level == level && current.microphone.equals(pos)
-                ? current.speakers : Set.of();
-        UUID token = UUID.randomUUID();
-        pending.put(id, new Selection(level, pos.m_7949_(), token, level.m_46467_() + 1200));
-        HealthSync.intercom(player, new IntercomMenu.Options(token, available,
-                available.stream().filter(selected::contains).toList(), !selected.isEmpty()));
+        var previous = sessions.put(id, new Session(level, arena, pos.m_7949_(), UUID.randomUUID(), new IntercomRadio()));
+        if (previous != null) previous.radio.close();
+        hint(player, "Интерком включён · громкоговорителей: " + available);
         return true;
     }
 
-    static void select(ServerPlayer player, IntercomMenu.Choice choice) {
-        UUID id = player.m_20148_();
-        Selection request = pending.get(id);
-        if (request == null || !request.token.equals(choice.token())) return;
-        pending.remove(id);
-        ServerLevel level = request.level;
-        if (level.m_46467_() >= request.expires || !nearMicrophone(player, level, request.microphone)) {
-            hint(player, "Подойдите к микрофону и откройте меню снова");
-            return;
-        }
-        if (choice.speakers().isEmpty()) {
-            sessions.remove(id);
-            hint(player, "Интерком выключен");
-            return;
-        }
-        var arena = Lockdown.arena(player);
-        Set<BlockPos> linked = wiring(level).links.getOrDefault(arena.original(request.microphone), Set.of()).stream()
-                .map(arena::at).collect(java.util.stream.Collectors.toSet());
-        Set<BlockPos> speakers = Set.copyOf(choice.speakers());
-        if (!linked.containsAll(speakers) || speakers.stream().anyMatch(pos -> !level.m_8055_(pos).m_60713_(SPEAKER.get()))) {
-            hint(player, "Список громкоговорителей изменился. Откройте меню снова");
-            return;
-        }
-        sessions.put(id, new Session(level, request.microphone, speakers, UUID.randomUUID()));
-        hint(player, "Интерком включён · громкоговорителей: " + speakers.size());
+    static void clear(ServerPlayer player) {
+        var session = sessions.remove(player.m_20148_());
+        if (session != null) session.radio.close();
+        for (ServerLevel level : player.m_20194_().m_129785_()) wiring(level).selections.remove(player.m_20148_());
     }
 
-    static void clear(ServerPlayer player) {
-        sessions.remove(player.m_20148_());
-        pending.remove(player.m_20148_());
-        for (ServerLevel level : player.m_20194_().m_129785_()) wiring(level).selections.remove(player.m_20148_());
+    static void stop(net.minecraft.server.MinecraftServer server) {
+        sessions.forEach((id, session) -> {
+            if (session.level.m_7654_() == server && sessions.remove(id, session)) session.radio.close();
+        });
     }
 
     static void tick(net.minecraft.server.MinecraftServer server) {
         if (server.m_129783_().m_46467_() % 5 != 0) return;
-        pending.values().removeIf(selection -> selection.level.m_7654_() == server
-                && selection.level.m_46467_() >= selection.expires);
         for (var entry : sessions.entrySet()) {
             Session session = entry.getValue();
             if (session.level.m_7654_() != server) continue;
             var player = server.m_6846_().m_11259_(entry.getKey());
-            if (!active(player, session) && sessions.remove(entry.getKey(), session) && player != null) {
-                hint(player, "Интерком выключен");
+            if (!active(player, session) && sessions.remove(entry.getKey(), session)) {
+                session.radio.close();
+                if (player != null) hint(player, "Интерком выключен");
             }
         }
     }
 
     private static boolean active(ServerPlayer player, Session session) {
-        return nearMicrophone(player, session.level, session.microphone);
+        return nearMicrophone(player, session.level, session.microphone) && Lockdown.arena(player) == session.arena;
     }
 
     private static boolean nearMicrophone(ServerPlayer player, ServerLevel level, BlockPos microphone) {
@@ -239,28 +227,39 @@ public final class Intercom implements VoicechatPlugin {
 
     @Override public void registerEvents(EventRegistration registration) {
         registration.registerEvent(MicrophonePacketEvent.class, this::relay);
+        registration.registerEvent(EntitySoundPacketEvent.class, LobbyVoice::filter);
+        registration.registerEvent(LocationalSoundPacketEvent.class, LobbyVoice::filter);
+        registration.registerEvent(StaticSoundPacketEvent.class, LobbyVoice::filter);
     }
 
     private void relay(MicrophonePacketEvent event) {
         var sender = event.getSenderConnection();
-        if (sender == null || sender.isInGroup() || sender.isDisabled()) return;
+        if (sender == null) return;
         UUID id = sender.getPlayer().getUuid();
+        if (MimicSilence.active(id)) {
+            event.cancel();
+            return;
+        }
+        if (sender.isInGroup() || sender.isDisabled()) return;
         Session session = sessions.get(id);
         if (session == null) return;
         var api = event.getVoicechat();
         var input = event.getPacket().locationalSoundPacketBuilder();
+        byte[] audio = event.getPacket().getOpusEncodedData();
         var server = session.level.m_7654_();
         server.m_129946_(() -> {
             if (sessions.get(id) != session || !active(server.m_6846_().m_11259_(id), session)) return;
+            input.opusEncodedData(session.radio.process(api, audio));
             ServerLevel level = session.level;
             var voiceLevel = api.fromServerLevel(level);
-            var linked = wiring(level).links.getOrDefault(session.microphone, Set.of());
-            for (BlockPos speaker : session.speakers) {
-                if (!linked.contains(speaker) || !level.m_46805_(speaker) || !level.m_8055_(speaker).m_60713_(SPEAKER.get())) continue;
+            var linked = wiring(level).links.getOrDefault(session.arena.original(session.microphone), Set.of());
+            for (BlockPos original : linked) {
+                BlockPos speaker = session.arena.at(original);
+                if (!level.m_46805_(speaker) || !level.m_8055_(speaker).m_60713_(SPEAKER.get())) continue;
                 var pos = api.createPosition(speaker.m_123341_() + 0.5, speaker.m_123342_() + 0.5, speaker.m_123343_() + 0.5);
                 UUID channel = UUID.nameUUIDFromBytes((session.stream + "/" + speaker.m_121878_()).getBytes(StandardCharsets.UTF_8));
                 var packet = input.position(pos).distance(RANGE).channelId(channel).sender(id).build();
-                for (var listener : api.getPlayersInRange(voiceLevel, pos, RANGE, p -> !p.getUuid().equals(id))) {
+                for (var listener : api.getPlayersInRange(voiceLevel, pos, RANGE, p -> !p.getUuid().equals(id) && LobbyVoice.sameRoom(id, p.getUuid()))) {
                     var connection = api.getConnectionOf(listener);
                     if (connection != null && connection.isConnected() && !connection.isDisabled()) {
                         api.sendLocationalSoundPacketTo(connection, packet);

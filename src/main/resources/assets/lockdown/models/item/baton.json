@@ -1,1 +1,10 @@
-{"parent": "minecraft:item/generated", "textures": {"layer0": "lockdown:item/baton"}}
+{
+  "loader": "forge:separate_transforms",
+  "base": { "parent": "lockdown:item/baton_model" },
+  "perspectives": {
+    "gui": {
+      "parent": "minecraft:item/generated",
+      "textures": { "layer0": "lockdown:item/baton_icon" }
+    }
+  }
+}
