@@ -73,6 +73,7 @@ final class AccessControl extends SavedData {
     private Map<BlockPos, Set<BlockPos>> readersByDoor;
     private final Map<BlockPos, Set<AccessZone>> requiredZones = new HashMap<>();
     private final Set<BlockPos> publicDoors = new LinkedHashSet<>();
+    private final Set<BlockPos> redstoneDoors = new LinkedHashSet<>();
     private final Map<UUID, BlockPos> selectedReaders = new HashMap<>();
     private final Set<BlockPos> legacyCaches = new LinkedHashSet<>();
     private boolean b01Installed;
@@ -107,6 +108,7 @@ final class AccessControl extends SavedData {
         }
         for (long position : tag.m_128467_("Caches")) legacyCaches.add(BlockPos.m_122022_(position));
         for (long position : tag.m_128467_("PublicDoors")) publicDoors.add(BlockPos.m_122022_(position));
+        for (long position : tag.m_128467_("RedstoneDoors")) redstoneDoors.add(BlockPos.m_122022_(position));
     }
 
     static void register(IEventBus bus) {
@@ -144,6 +146,9 @@ final class AccessControl extends SavedData {
         tag.m_128365_("DoorZones", zones);
         if (!publicDoors.isEmpty()) {
             tag.m_128388_("PublicDoors", publicDoors.stream().mapToLong(BlockPos::m_121878_).toArray());
+        }
+        if (!redstoneDoors.isEmpty()) {
+            tag.m_128388_("RedstoneDoors", redstoneDoors.stream().mapToLong(BlockPos::m_121878_).toArray());
         }
         if (!legacyCaches.isEmpty()) {
             tag.m_128388_("Caches", legacyCaches.stream().mapToLong(BlockPos::m_121878_).toArray());
@@ -414,6 +419,26 @@ final class AccessControl extends SavedData {
     boolean publicDoor(ServerLevel level, BlockPos position) {
         BlockPos door = anchor(level.m_8055_(position), position);
         return door != null && publicDoor(Lockdown.arena(level, door).original(door));
+    }
+
+    boolean redstoneDoor(ServerLevel level, BlockPos anchor) {
+        return redstoneDoors.contains(Lockdown.arena(level, anchor).original(anchor));
+    }
+
+    static boolean redstonePowered(ServerLevel level, BlockPos anchor) {
+        return level.m_277185_(anchor.m_7495_(), Direction.DOWN) > 0;
+    }
+
+    boolean approachAllowed(ArenaInstance arena, BlockPos anchor, ServerPlayer player) {
+        BlockPos original = arena.original(anchor);
+        if (publicDoor(original)) return true;
+        if (!Lockdown.canUseReader(player)) return false;
+        Set<AccessZone> keys = requiredZones.getOrDefault(original, Set.of());
+        for (var hand : InteractionHand.values()) {
+            ItemStack stack = player.m_21120_(hand);
+            if (isCard(stack) && (keys.isEmpty() || keys.contains(RoundItems.accessZone(stack)))) return true;
+        }
+        return false;
     }
 
     Set<AccessZone> linkedZones(ServerLevel level, ArenaInstance arena) {

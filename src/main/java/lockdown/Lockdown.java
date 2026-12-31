@@ -642,6 +642,20 @@ public final class Lockdown {
         return level instanceof ServerLevel serverLevel && AccessControl.get(serverLevel).publicDoor(serverLevel, position);
     }
 
+    public static boolean redstoneAutomatedDoor(ServerLevel level, BlockPos anchor) {
+        return AccessControl.get(level).redstoneDoor(level, anchor);
+    }
+
+    public static boolean canTriggerRedstoneDoor(ServerLevel level, BlockPos anchor, ServerPlayer player) {
+        var round = round(player);
+        return round.arena == arena(level, anchor) && round.facility.doorPowered(anchor)
+                && AccessControl.get(level).approachAllowed(round.arena, anchor, player);
+    }
+
+    public static boolean redstoneDoorPowered(ServerLevel level, BlockPos anchor) {
+        return AccessControl.redstonePowered(level, anchor);
+    }
+
     static Phase phase(MinecraftServer server) {
         return games(server).all().stream().map(r -> r.phase).filter(p -> p != Phase.LOBBY).findFirst().orElse(Phase.LOBBY);
     }
@@ -3656,8 +3670,13 @@ public final class Lockdown {
         } else if (access.isLockedDoor(level, event.getPos())) {
             event.setCancellationResult(net.minecraft.world.InteractionResult.m_19078_(false));
             event.setCanceled(true);
-            if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, access.publicDoor(level, event.getPos())
-                    ? "Нажмите ПКМ по кейпаду." : "Откройте дверь картой через считыватель.");
+            if (event.getHand() == InteractionHand.MAIN_HAND) {
+                boolean publicDoor = access.publicDoor(level, event.getPos());
+                String hint = publicDoor ? "Нажмите ПКМ по кейпаду." : "Откройте дверь картой через считыватель.";
+                if (access.redstoneDoor(level, door)) hint = publicDoor ? "ПКМ по кейпаду. Редстоун включает автоматику."
+                        : "Подойдите с подходящей картой или приложите её к считывателю.";
+                tell(player, hint);
+            }
         }
     }
     @SubscribeEvent(priority = EventPriority.HIGHEST)

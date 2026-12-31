@@ -251,7 +251,9 @@ final class FacilitySystems {
         for (var circuit : circuits.values()) {
             for (var pos : circuit.consumers) {
                 var state = level.m_8055_(pos);
-                if (state.m_60734_() instanceof OpenableDoor door) doorStates.put(pos, door.isOpen(state, level, pos));
+                if (state.m_60734_() instanceof OpenableDoor door && !AccessControl.get(level).redstoneDoor(level, pos)) {
+                    doorStates.put(pos, door.isOpen(state, level, pos));
+                }
             }
         }
         warningAt = -1;
@@ -600,7 +602,9 @@ final class FacilitySystems {
     }
 
     private void endEmergency() {
-        if (isolationClosed && isolationWasOpen) AccessControl.setDoor(level, isolation, true);
+        if (isolationClosed && isolationWasOpen && !AccessControl.get(level).redstoneDoor(level, isolation)) {
+            AccessControl.setDoor(level, isolation, true);
+        }
         isolationClosed = false;
         if (dark != null) lighting(dark, false);
         dark = null;
@@ -720,7 +724,8 @@ final class FacilitySystems {
                             if (level.m_8055_(pos) != state) level.m_7731_(pos, state, 3);
                         }
                     }
-                } else if (isDoor(level, door) && (open || clearDoor(door))) {
+                } else if (isDoor(level, door) && !AccessControl.get(level).redstoneDoor(level, door)
+                        && (open || clearDoor(door))) {
                     AccessControl.setDoor(level, door, open);
                 }
             }

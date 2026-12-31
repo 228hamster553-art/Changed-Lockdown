@@ -29,7 +29,7 @@
 Наблюдение|LobbyScreen.buildGame Lockdown.lobbyRequest Lockdown.joinSpectator Lockdown.spectate LobbyScreen.buildWatch Lockdown.watch Lockdown.stopWatching
 Очки за убийство|Lockdown.eliminate RoundPoints.kill Lockdown.award WorldStats.addPoints
 Лут на полу|FloorLootSpawns.reset Lockdown.markPlayerDrop ManualItemPickupMixin.lockdown$skipTouchPickup Lockdown.manualPickup Lockdown.openLoot RoundHud.canTargetLoot RoundHud.renderLootHint
-Кейпады и двери|MapTools.use AccessControl.changeLink AccessControl.setZone AccessControl.publicReader AccessControl.setDoor
+Кейпады и двери|MapTools.use AccessControl.changeLink AccessControl.setZone AccessControl.publicReader AccessControl.redstonePowered AccessControl.approachAllowed AccessControl.setDoor
 Строительство карты|Lockdown.canEdit Lockdown.editorRequest Lockdown.edit MapToolScreen.choose MapTools.use MapTools.useOnFloor ArenaSetup.markPoint
 Смягчение и вентиляция|Ventilation.enter Lockdown.hunterSkill Ventilation.toggle VentScreen.select Ventilation.choose Ventilation.tick VentTransition.render
 Люки карты|VentConfigScreen.m_7856_ MapTools.configureVent VentNetwork.edit VentNetwork.entrances VentNetwork.install
