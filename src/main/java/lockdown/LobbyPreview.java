@@ -4,8 +4,12 @@ import java.util.EnumMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.item.ItemStack;
 import net.ltxprogrammer.changed.init.ChangedRegistry;
 import static lockdown.LobbyTransition.*;
 
@@ -42,8 +46,7 @@ final class LobbyPreview {
     }
 
     private LivingEntity model(Lockdown.Role role) {
-        var client = Minecraft.m_91087_();
-        if (!role.hunter) return client.f_91074_;
+        if (!role.hunter) return humanModel();
         return model(HunterSkins.form(role, HealthSync.lobby.stats(), role.defaultForm()));
     }
 
@@ -55,14 +58,28 @@ final class LobbyPreview {
         });
     }
 
-    private LivingEntity dossierPlayer;
+    private RemotePlayer previewPlayer;
+
+    RemotePlayer humanModel() {
+        var client = Minecraft.m_91087_();
+        var local = client.f_91074_;
+        if (local == null || client.f_91073_ == null) return null;
+        if (previewPlayer == null || previewPlayer.m_9236_() != client.f_91073_
+                || !previewPlayer.m_36316_().equals(local.m_36316_())) {
+            previewPlayer = new RemotePlayer(client.f_91073_, local.m_36316_()) {
+                // The shared profile supplies the skin, but the menu model must stay fully visible in spectator mode.
+                @Override
+                public boolean m_5833_() {
+                    return false;
+                }
+            };
+        }
+        return previewPlayer;
+    }
 
     void dossier(GuiGraphics g, Lockdown.Role role, String form, int x, int y, int size, float yaw, boolean posed) {
-        var client = Minecraft.m_91087_();
-        if (client.f_91074_ == null) return;
-        if (dossierPlayer == null)
-            dossierPlayer = new net.minecraft.client.player.RemotePlayer(client.f_91073_, client.f_91074_.m_36316_());
-        var entity = role.hunter ? model(form) : dossierPlayer;
+        if (Minecraft.m_91087_().f_91074_ == null) return;
+        var entity = role.hunter ? model(form) : humanModel();
         if (entity == null) return;
         var item = switch (role) {
             case LAB_ASSISTANT -> net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new ResourceLocation("minecraft", "glass_bottle"));
@@ -70,9 +87,8 @@ final class LobbyPreview {
             case MEDIC -> RoundItems.MEDIC_SYRINGE.get();
             default -> null;
         };
-        entity.m_21008_(net.minecraft.world.InteractionHand.MAIN_HAND, posed && item != null
-                ? new net.minecraft.world.item.ItemStack(item) : net.minecraft.world.item.ItemStack.f_41583_);
-        entity.m_20124_(posed && role != Lockdown.Role.GUARD ? net.minecraft.world.entity.Pose.CROUCHING : net.minecraft.world.entity.Pose.STANDING);
+        entity.m_21008_(InteractionHand.MAIN_HAND, posed && item != null ? new ItemStack(item) : ItemStack.f_41583_);
+        entity.m_20124_(posed && role != Lockdown.Role.GUARD ? Pose.CROUCHING : Pose.STANDING);
         ProfilePose.begin(entity, posed ? role : null);
         try {
             drawModel(g, entity, x, y, size, yaw, posed ? role == Lockdown.Role.LAB_ASSISTANT ? 25 : -9 : 0);
@@ -103,7 +119,12 @@ final class LobbyPreview {
         float angle = preview ? 0 : 42 * rotation * ease(now() - hoveredAt, 210);
         float bob = preview ? (float) Math.sin(age / 280.0) * 2 : 0;
         if (preview && target == Lockdown.Role.MIMIC && age % 3600 > 1850) {
-            player = Minecraft.m_91087_().f_91074_;
+            player = humanModel();
+            if (player == null) return;
+        }
+        if (player == previewPlayer) {
+            player.m_21008_(InteractionHand.MAIN_HAND, ItemStack.f_41583_);
+            player.m_20124_(Pose.STANDING);
         }
         if (banned) g.m_280246_(.35f, .35f, .35f, 1);
         InventoryScreen.m_274545_(g, x, y + (int) bob, size, angle, 0, player);

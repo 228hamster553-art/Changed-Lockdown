@@ -10,6 +10,7 @@ final class ProfileScreen extends Screen {
     private static final int LIGHT = 0xfff1f1f1;
     private static final int MUTED = 0xffa4a4a4;
     private static final int PROFILE_HEIGHT = 141;
+    private final LobbyPreview preview = new LobbyPreview();
     private int scroll;
     private int maxScroll;
 
@@ -41,7 +42,8 @@ final class ProfileScreen extends Screen {
         int y = top - scroll;
         graphics.m_280509_(x, y, x + width, y + 1, 0xff666666);
         graphics.m_280509_(x + 9, y + 11, x + 72, y + 105, 0xff171717);
-        InventoryScreen.m_274545_(graphics, x + 41, y + 96, 29, 0, 0, player);
+        var portrait = player.m_5833_() ? preview.humanModel() : player;
+        if (portrait != null) InventoryScreen.m_274545_(graphics, x + 41, y + 96, 29, 0, 0, portrait);
 
         int textX = x + 84;
         int textWidth = width - 94;
