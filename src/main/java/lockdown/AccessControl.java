@@ -70,7 +70,9 @@ final class AccessControl extends SavedData {
     };
 
     private final Map<BlockPos, Set<BlockPos>> readers = new HashMap<>();
+    private Map<BlockPos, Set<BlockPos>> readersByDoor;
     private final Map<BlockPos, Set<AccessZone>> requiredZones = new HashMap<>();
+    private final Set<BlockPos> publicDoors = new LinkedHashSet<>();
     private final Map<UUID, BlockPos> selectedReaders = new HashMap<>();
     private final Set<BlockPos> legacyCaches = new LinkedHashSet<>();
     private boolean b01Installed;
@@ -104,6 +106,7 @@ final class AccessControl extends SavedData {
             if (zone != null) requiredZones.computeIfAbsent(BlockPos.m_122022_(entry.m_128454_("Door")), ignored -> new LinkedHashSet<>()).add(zone);
         }
         for (long position : tag.m_128467_("Caches")) legacyCaches.add(BlockPos.m_122022_(position));
+        for (long position : tag.m_128467_("PublicDoors")) publicDoors.add(BlockPos.m_122022_(position));
     }
 
     static void register(IEventBus bus) {
@@ -139,6 +142,9 @@ final class AccessControl extends SavedData {
             zones.add(entry);
         }));
         tag.m_128365_("DoorZones", zones);
+        if (!publicDoors.isEmpty()) {
+            tag.m_128388_("PublicDoors", publicDoors.stream().mapToLong(BlockPos::m_121878_).toArray());
+        }
         if (!legacyCaches.isEmpty()) {
             tag.m_128388_("Caches", legacyCaches.stream().mapToLong(BlockPos::m_121878_).toArray());
         }
@@ -266,6 +272,7 @@ final class AccessControl extends SavedData {
     }
 
     private void installGate(ServerLevel level, Gate gate) {
+        readersByDoor = null;
         BlockPos center = new BlockPos(gate.x, gate.y, gate.z);
         BlockPos reader = new BlockPos(gate.readerX, gate.readerY, gate.readerZ);
         if (!level.m_8055_(reader).m_60783_(level, reader, gate.direction)) return;
@@ -306,6 +313,7 @@ final class AccessControl extends SavedData {
         readers.put(first, new LinkedHashSet<>(doors));
         readers.put(second, new LinkedHashSet<>(doors));
         readers.remove(old);
+        readersByDoor = null;
         String material = gate.zone == AccessZone.DARK ? "black_concrete" : "gray_concrete";
         Block wall = ForgeRegistries.BLOCKS.getValue(new ResourceLocation("minecraft", material));
         level.m_7731_(old, wall.m_49966_(), 3);
@@ -327,6 +335,7 @@ final class AccessControl extends SavedData {
             }
             if (doors.isEmpty()) readers.remove(reader);
         }
+        readersByDoor = null;
         m_77762_();
         return null;
     }
@@ -357,6 +366,7 @@ final class AccessControl extends SavedData {
         if (!reader.m_60710_(level, at)) return "Нужна твёрдая опора под считывателем или за ним.";
         if (!level.m_7731_(at, reader, 3)) return "Не удалось поставить считыватель.";
         readers.remove(at);
+        readersByDoor = null;
         m_77762_();
         selectedReaders.put(player.m_20148_(), at);
         return "Пульт установлен. ПКМ по двери Changed — привязать.";
@@ -393,6 +403,19 @@ final class AccessControl extends SavedData {
 
     Set<BlockPos> linkedDoors(BlockPos reader) { return Set.copyOf(readers.getOrDefault(reader, Set.of())); }
 
+    private boolean publicDoor(BlockPos originalDoor) {
+        return publicDoors.contains(originalDoor) && !requiredZones.containsKey(originalDoor);
+    }
+
+    boolean publicReader(ArenaInstance arena, BlockPos reader) {
+        return readers.getOrDefault(arena.original(reader), Set.of()).stream().anyMatch(this::publicDoor);
+    }
+
+    boolean publicDoor(ServerLevel level, BlockPos position) {
+        BlockPos door = anchor(level.m_8055_(position), position);
+        return door != null && publicDoor(Lockdown.arena(level, door).original(door));
+    }
+
     Set<AccessZone> linkedZones(ServerLevel level, ArenaInstance arena) {
         var zones = java.util.EnumSet.noneOf(AccessZone.class);
         readers.forEach((reader, doors) -> {
@@ -410,8 +433,13 @@ final class AccessControl extends SavedData {
         BlockPos anchor = anchor(level.m_8055_(part), part);
         if (anchor == null) return false;
         var arena = Lockdown.arena(level, anchor);
-        return readers.entrySet().stream().anyMatch(link -> link.getValue().contains(arena.original(anchor))
-                && level.m_8055_(arena.at(link.getKey())).m_60713_(READER.get()));
+        if (readersByDoor == null) {
+            readersByDoor = new HashMap<>();
+            readers.forEach((reader, doors) -> doors.forEach(door ->
+                    readersByDoor.computeIfAbsent(door, ignored -> new LinkedHashSet<>()).add(reader)));
+        }
+        return readersByDoor.getOrDefault(arena.original(anchor), Set.of()).stream()
+                .anyMatch(reader -> level.m_8055_(arena.at(reader)).m_60713_(READER.get()));
     }
 
     static void closeDoors(MinecraftServer server, ArenaInstance arena) {
@@ -518,29 +546,40 @@ final class AccessControl extends SavedData {
                 InteractionHand hand, BlockHitResult hit) {
             if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
                 var arena = Lockdown.arena(serverPlayer);
-                Set<BlockPos> doors = get(serverLevel).readers.getOrDefault(arena.original(position), Set.of());
+                var access = get(serverLevel);
+                Set<BlockPos> doors = access.readers.getOrDefault(arena.original(position), Set.of());
+                boolean publicReader = access.publicReader(arena, position);
+                boolean canUseCard = Lockdown.canUseReader(serverPlayer);
+                boolean canUsePublic = publicReader && (Lockdown.editing(serverPlayer) || Lockdown.activeVitals(serverPlayer) != null);
+                boolean hasCard = isCard(player.m_21120_(hand));
                 String message;
                 if (doors.isEmpty()) message = "Считыватель не привязан к дверям.";
                 else if (!Lockdown.round(serverPlayer).facility.grid(position)) message = "Считыватель обесточен.";
-                else if (!Lockdown.canUseReader(serverPlayer)) message = "Считыватель доступен в раунде.";
-                else if (!isCard(player.m_21120_(hand))) message = "Возьмите карту доступа в руку.";
+                else if (!canUseCard && !canUsePublic) message = "Считыватель доступен в раунде.";
+                else if (!hasCard && !canUsePublic) message = "Возьмите карту доступа в руку.";
                 else {
                     boolean open = !player.m_20161_();
                     AccessZone card = RoundItems.accessZone(player.m_21120_(hand));
                     Set<AccessZone> allowed = new LinkedHashSet<>();
                     int switched = 0;
+                    int switchedWithCard = 0;
                     int denied = 0;
                     for (BlockPos door : doors) {
-                        Set<AccessZone> keys = get(serverLevel).requiredZones.getOrDefault(door, Set.of());
+                        boolean publicDoor = access.publicDoor(door);
+                        if (publicDoor ? !canUsePublic : !canUseCard || !hasCard) continue;
+                        Set<AccessZone> keys = access.requiredZones.getOrDefault(door, Set.of());
                         allowed.addAll(keys);
                         if (!keys.isEmpty() && (card == null || !keys.contains(card))) {
                             denied++;
                             continue;
                         }
                         if (Lockdown.round(serverPlayer).facility.doorPowered(arena.at(door))
-                                && setDoor(serverLevel, arena.at(door), open)) switched++;
+                                && setDoor(serverLevel, arena.at(door), open)) {
+                            switched++;
+                            if (!publicDoor) switchedWithCard++;
+                        }
                     }
-                    if (open && switched > 0 && card != null) {
+                    if (open && switchedWithCard > 0 && card != null) {
                         RoundExtras.event(serverPlayer, "card_door");
                         var round = Lockdown.round(serverPlayer);
                         var stats = round.report.player(serverPlayer.m_20148_());

@@ -638,6 +638,10 @@ public final class Lockdown {
         return level instanceof ServerLevel serverLevel && AccessControl.get(serverLevel).isLockedDoor(serverLevel, position);
     }
 
+    public static boolean publicKeypadDoor(net.minecraft.world.level.Level level, BlockPos position) {
+        return level instanceof ServerLevel serverLevel && AccessControl.get(serverLevel).publicDoor(serverLevel, position);
+    }
+
     static Phase phase(MinecraftServer server) {
         return games(server).all().stream().map(r -> r.phase).filter(p -> p != Phase.LOBBY).findFirst().orElse(Phase.LOBBY);
     }
@@ -3593,6 +3597,7 @@ public final class Lockdown {
             var state = level.m_8055_(event.getPos());
             if (level.m_7702_(event.getPos()) instanceof net.minecraft.world.Container
                     || state.m_60713_(AccessControl.READER.get())
+                    && !AccessControl.get(level).publicReader(arena(player), event.getPos())
                     || state.m_60713_(Intercom.MICROPHONE.get()) || state.m_60713_(Intercom.SPEAKER.get())) {
                 event.setCanceled(true);
                 return;
@@ -3622,7 +3627,9 @@ public final class Lockdown {
         }
         var access = AccessControl.get(level);
         var state = level.m_8055_(event.getPos());
-        if (player.m_20161_() && state.m_60713_(AccessControl.READER.get()) && AccessControl.isCard(event.getItemStack())) {
+        boolean publicReader = state.m_60713_(AccessControl.READER.get()) && access.publicReader(arena(player), event.getPos());
+        if (state.m_60713_(AccessControl.READER.get())
+                && (publicReader || player.m_20161_() && AccessControl.isCard(event.getItemStack()))) {
             event.setCancellationResult(state.m_60734_().m_6227_(state, level, event.getPos(), player,
                     event.getHand(), event.getHitVec()));
             event.setCanceled(true);
@@ -3649,7 +3656,8 @@ public final class Lockdown {
         } else if (access.isLockedDoor(level, event.getPos())) {
             event.setCancellationResult(net.minecraft.world.InteractionResult.m_19078_(false));
             event.setCanceled(true);
-            if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, "Откройте дверь картой через считыватель.");
+            if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, access.publicDoor(level, event.getPos())
+                    ? "Нажмите ПКМ по кейпаду." : "Откройте дверь картой через считыватель.");
         }
     }
     @SubscribeEvent(priority = EventPriority.HIGHEST)
