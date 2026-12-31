@@ -19,7 +19,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.util.FakePlayer;
 
 public final class HealthSync {
-    private static final String VERSION = "66";
+    static final String VERSION = "66";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("lockdown", "round_health"), () -> VERSION, VERSION::equals, VERSION::equals);
 

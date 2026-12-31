@@ -169,6 +169,7 @@ public final class LobbyClient {
             return;
         }
         var state = HealthSync.lobby;
+        ServerBrowser.watchOnJoin(client, state);
         if (opened != HealthSync.openLobby && client.f_91074_.m_6084_()) {
             opened = HealthSync.openLobby;
             if (!state.editing() && !(client.f_91080_ instanceof LobbyScreen)) client.m_91152_(new LobbyScreen());
@@ -216,6 +217,16 @@ public final class LobbyClient {
                 || screen instanceof de.maxhenkel.voicechat.gui.onboarding.IntroductionOnboardingScreen) {
             event.setNewScreen(LobbyScreen.voice());
         }
+    }
+
+    @SubscribeEvent
+    public static void addDirectoryEntry(ScreenEvent.Init.Post event) {
+        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen title)) return;
+        int width = 126;
+        var button = new LobbyScreen.FlatButton(8, 8, width, "Changed: Lockdown", false,
+                () -> Minecraft.m_91087_().m_91152_(new LobbyScreen(title)));
+        button.fit = true;
+        event.addListener(button);
     }
 
     @SubscribeEvent

@@ -17,7 +17,7 @@ import net.minecraft.util.FormattedCharSequence;
 import static lockdown.LobbyProtocol.*;
 
 final class LobbyScreen extends Screen {
-    enum Page { GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
+    enum Page { GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
     private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS }
 
     static final int LIGHT = 0xffeff2f3;
@@ -31,6 +31,12 @@ final class LobbyScreen extends Screen {
     private Lockdown.Role shopRole = Lockdown.Role.GUARD;
     private boolean confirmClass;
     private WorldStats.Mode storage;
+    private Screen titleParent;
+    private ReleaseNotes.Release offeredRelease;
+    private ReleaseNotes.Release firstRelease;
+    private final ReleasePanel releases = new ReleasePanel();
+    private int releasesX, releasesWidth, releasesHeight;
+    private final ServerBrowser servers = new ServerBrowser(this);
     private final ShopSkills shopSkills = new ShopSkills();
     private final LobbyExtras extrasPanel = new LobbyExtras(this);
     private Page extrasReturn = Page.GAME;
@@ -141,6 +147,13 @@ final class LobbyScreen extends Screen {
         this(Page.GAME);
     }
 
+    LobbyScreen(Screen parent) {
+        this(Page.PUBLIC);
+        titleParent = parent;
+    }
+
+    private boolean standalone() { return titleParent != null; }
+
     LobbyScreen(Page page) {
         super(label("Changed: Lockdown"));
         this.page = page;
@@ -148,7 +161,8 @@ final class LobbyScreen extends Screen {
 
     @Override
     protected void m_7856_() {
-        state = HealthSync.lobby;
+        state = standalone() ? State.EMPTY : HealthSync.lobby;
+        ReleaseNotes.refresh(f_96541_);
         if (!initialized) {
             initialized = true;
             motion.enter(!entered);
@@ -160,11 +174,19 @@ final class LobbyScreen extends Screen {
         }
         if (!state.notice().isEmpty()) notify(state.notice());
         build();
+        if (page == Page.PUBLIC || page == Page.SAVED) servers.refresh();
     }
 
     @Override
     public void m_86600_() {
-        State incoming = HealthSync.lobby;
+        ReleaseNotes.refresh(f_96541_);
+        var newest = ReleaseNotes.available();
+        if (!java.util.Objects.equals(newest, offeredRelease)) build();
+        if (state.phase() == Lockdown.Phase.LOBBY && !chatExpanded && ReleaseNotes.unseen() && f_96541_.f_91080_ == this) {
+            firstRelease = ReleaseNotes.installed();
+            ReleaseNotes.markSeen();
+        }
+        State incoming = standalone() ? State.EMPTY : HealthSync.lobby;
         if (incoming != state) {
             State previous = state;
             state = incoming;
@@ -196,7 +218,7 @@ final class LobbyScreen extends Screen {
             if (!controlsEqual(previous, incoming)) build();
         }
         if (storage != PlayerProgress.mode) build();
-        extrasPanel.tick(state);
+        if (!standalone()) extrasPanel.tick(state);
         if (chatInput != null) chatInput.m_94120_();
         if (noticeTicks > 0) noticeTicks--;
     }
@@ -222,7 +244,7 @@ final class LobbyScreen extends Screen {
     }
 
     private boolean canChat() {
-        return state.phase() == Lockdown.Phase.LOBBY && !state.editing();
+        return !standalone() && state.phase() == Lockdown.Phase.LOBBY && !state.editing();
     }
 
     private boolean canOpen(Page target) {
@@ -276,9 +298,11 @@ final class LobbyScreen extends Screen {
         }
         if (target == Page.CREATE) createMode = RoundRules.Mode.STANDARD;
         page = target;
+        servers.reset();
         chatExpanded = false;
         rebinding = null;
         build();
+        if (target == Page.PUBLIC || target == Page.SAVED) servers.refresh();
     }
 
     private void build() {
@@ -308,7 +332,7 @@ final class LobbyScreen extends Screen {
         classPage = Math.min(classPage, classPages() - 1);
         int contentHeight = switch (page) {
             case WATCH -> 153;
-            case GAME -> 144;
+            case GAME, PUBLIC, SAVED -> 144;
             case CREATE -> 153;
             case CLASSES -> classGridEnd() + ROW + 4;
             case RULES -> CLASS_GRID_TOP + (state.rules().standard() ? 4 : 7) * ROW + 3;
@@ -332,6 +356,7 @@ final class LobbyScreen extends Screen {
         };
         int minimum = f_96544_ < 245 ? 39 : f_96544_ < 310 ? 54 : 61;
         content = Math.max(minimum, bottom - contentHeight);
+        if (page == Page.PUBLIC || page == Page.SAVED) content = Math.max(57, content);
 
         if (state.phase() == Lockdown.Phase.COUNTDOWN) {
             if (state.ready().contains(ownName())) {
@@ -346,13 +371,19 @@ final class LobbyScreen extends Screen {
         }
 
         buildNavigation();
-
-        m_142416_(new FlatButton(menuX, bottom + 7, menuWidth, 20, "Выйти из мира", false, this::disconnect)).owner = this;
+        var exit = new FlatButton(menuX, bottom + 7, menuWidth, 20, "Выйти из мира", false,
+                standalone() ? this::m_7379_ : this::disconnect);
+        exit.owner = this;
+        m_142416_(exit);
+        if (!chatExpanded) buildReleases();
+        if (page == Page.GAME && state.phase() == Lockdown.Phase.LOBBY && !state.practice()
+                || page == Page.PUBLIC || page == Page.SAVED) buildServerTabs();
         if (canChat()) buildChat(focused);
         if (chatExpanded) return;
-        if (state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
+        if (!standalone() && state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
         switch (page) {
             case GAME -> buildGame();
+            case PUBLIC, SAVED -> servers.build(page == Page.SAVED, left, content + 2, right, bottom);
             case PROFILE -> buildProfile();
             case CREATE -> buildCreate();
             case CLASSES -> buildClasses(false);
@@ -376,7 +407,7 @@ final class LobbyScreen extends Screen {
         boolean shop = storePage();
         boolean lobbyPage = !shop && page != Page.SETTINGS && (page != Page.EXTRAS || extrasSection != LobbyExtras.Section.WEEK);
         var entries = new ArrayList<Navigation>();
-        entries.add(new Navigation("Лобби", lobbyPage, () -> navigate(Page.GAME)));
+        entries.add(new Navigation("Лобби", lobbyPage, () -> navigate(standalone() ? Page.PUBLIC : Page.GAME)));
         entries.add(new Navigation("Магазин", shop, () -> navigate(Page.SHOP)));
         entries.add(new Navigation("Настройки", page == Page.SETTINGS, () -> navigate(Page.SETTINGS)));
 
@@ -387,7 +418,62 @@ final class LobbyScreen extends Screen {
             var button = new FlatButton(menuX, navigationY + i * step, menuWidth, step - 2,
                     entry.label(), entry.selected(), entry.action());
             button.owner = this;
+            button.f_93623_ = !standalone() || i == 0;
             m_142416_(button);
+        }
+    }
+
+    private record TitleLayout(int y, int height, float scale) {}
+
+    private TitleLayout titleLayout() {
+        int bottom = Math.max(32, content - (page == Page.GAME ? content < 96 ? 22 : 55 : page == Page.PROFILE ? 20
+                : page == Page.PUBLIC || page == Page.SAVED ? 22 : 6));
+        if (page == Page.CLASSES || page == Page.BANS) bottom = Math.max(32, bottom - 61);
+        int top = Math.max(23, Math.min(f_96544_ / 6, bottom - 36));
+        int titleWidth = f_96547_.m_92895_(m_96636_().getString());
+        int titleRight = !chatDocked && top < releasesHeight + 10 ? Math.min(right, releasesX - 10) : right;
+        float scale = Math.min((titleRight - menuX) / (float) titleWidth, Math.max(9, bottom - top) / 9F);
+        int height = (int) Math.ceil(scale * 9);
+        return new TitleLayout(top + Math.max(0, (bottom - top - height) / 2), height, scale);
+    }
+
+    private void buildReleases() {
+        offeredRelease = ReleaseNotes.available();
+        int rightEdge = f_96543_ - (chatDocked ? 18 : 12);
+        releasesWidth = chatDocked ? rightEdge - right - 22 : Math.min(290, f_96543_ / 2);
+        releasesX = rightEdge - releasesWidth;
+        int available = chatDocked ? Math.max(43, f_96544_ - 200 - (f_96544_ >= 350 ? 76 : 29))
+                : Math.max(24, content - 28);
+        releasesHeight = Math.min(available, Math.max(43, f_96544_ * 27 / 100));
+        if (offeredRelease != null) {
+            String label = "Доступно обновление · " + offeredRelease.version() + " · " + offeredRelease.date();
+            var header = new FlatButton(releasesX, 8, releasesWidth, label, true, () -> firstRelease = null);
+            header.fit = true;
+            m_142416_(header);
+        }
+    }
+
+    void addDirectoryInput(EditBox box) { m_142416_(box); }
+
+    private void buildServerTabs() {
+        int count = ServerBrowser.essential() ? 4 : 3;
+        String[] names = {"Текущий сервер", "Публичные серверы", "Мои серверы", "Друзья в Essential"};
+        int span = right - left + 4;
+        for (int i = 0; i < count; i++) {
+            int x = left + i * span / count;
+            int width = left + (i + 1) * span / count - x - 4;
+            int tab = i;
+            var control = (FlatButton) button(x, content - 19, width, names[i], !standalone() || i != 0,
+                    i == 0 && page == Page.GAME || i == 1 && page == Page.PUBLIC || i == 2 && page == Page.SAVED, () -> {
+                        if (tab == 3) {
+                            ServerBrowser.openEssential(this);
+                        } else {
+                            Page target = tab == 0 ? Page.GAME : tab == 1 ? Page.PUBLIC : Page.SAVED;
+                            if (target != page) navigate(target);
+                        }
+                    });
+            control.fit = true;
+            control.m_257544_(Tooltip.m_257550_(label(names[i])));
         }
     }
 
@@ -435,13 +521,19 @@ final class LobbyScreen extends Screen {
             return;
         }
         if (state.phase() == Lockdown.Phase.LOBBY) {
-            var profile = new FlatButton(left, content - 31, half(), 25, "Профиль", false, () -> navigate(Page.PROFILE));
+            int profileY = content < 96 ? content + 1 : content - 52;
+            var profile = new FlatButton(left, profileY, half(), content < 96 ? 18 : 25, "Профиль", false, () -> navigate(Page.PROFILE));
             profile.owner = this;
             profile.profile = true;
             profile.m_257544_(Tooltip.m_257550_(label("Статистика, досье и архив")));
             m_142416_(profile);
-            if (PlayerProgress.owner) button(second(), content - 27, half(), PlayerProgress.mode.label, true, false,
-                    () -> f_96541_.m_91152_(new ProgressScreen(this)));
+            if (PlayerProgress.owner) {
+                int configX = content < 96 ? menuX : second();
+                int configY = content < 96 ? bottom - 4 * (f_96544_ < 260 ? 15 : 18) : content - 48;
+                var config = (FlatButton) button(configX, configY, content < 96 ? menuWidth : half(),
+                        PlayerProgress.mode.label, true, false, () -> f_96541_.m_91152_(new ProgressScreen(this)));
+                config.fit = true;
+            }
         }
         if (state.canEdit()) {
             button(second(), bottom - ROW, half(), "Строительство", true, false, () -> send(Action.EDIT, 0));
@@ -891,8 +983,8 @@ final class LobbyScreen extends Screen {
 
     private void buildWeekly() {
         boolean tall = chatDocked && f_96544_ >= 350;
-        int x = chatDocked ? chatLeft : f_96543_ - 174;
-        int width = chatDocked ? chatRight - chatLeft : 162;
+        int x = chatDocked ? chatLeft : menuX;
+        int width = chatDocked ? chatRight - chatLeft : Math.min(162, releasesX - menuX - 6);
         int y = chatDocked ? chatTop - (tall ? 68 : 21) : 5;
         var card = new FlatButton(x, y, width, tall ? 61 : 17, "Операции недели",
                 page == Page.EXTRAS && extrasSection == LobbyExtras.Section.WEEK, () -> extras(LobbyExtras.Section.WEEK));
@@ -1218,15 +1310,10 @@ final class LobbyScreen extends Screen {
         pose.m_85836_();
         String title = m_96636_().getString();
         int titleWidth = f_96547_.m_92895_(title);
-        int titleBottom = Math.max(26, content - (page == Page.GAME ? 36 : page == Page.PROFILE ? 20 : 6));
-        if (page == Page.CLASSES || page == Page.BANS) titleBottom = Math.max(24, titleBottom - 61);
-        int titleTop = Math.min(f_96544_ / 6, Math.max(5, titleBottom - 36));
-        int titleRight = right;
-        if (!chatDocked && titleTop < 23) titleRight = Math.min(right, f_96543_ - 181);
-        float titleScale = Math.min((titleRight - menuX) / (float) titleWidth, Math.max(9, titleBottom - titleTop) / 9F);
-        int titleY = titleTop + Math.max(0, (titleBottom - titleTop - (int) Math.ceil(titleScale * 9)) / 2);
+        var layout = titleLayout();
+        float titleScale = layout.scale();
+        int titleY = layout.y(), titleHeight = layout.height();
         float opening = motion.title();
-        int titleHeight = (int) Math.ceil(titleScale * 9);
         int middle = titleY + titleHeight / 2;
         int extent = Math.round(titleHeight * opening / 2);
         int end = menuX + (int) Math.ceil(titleWidth * titleScale);
@@ -1258,6 +1345,13 @@ final class LobbyScreen extends Screen {
             pose.m_85849_();
         }
         if (chatInput != null && (chatDocked || chatExpanded)) renderChat(graphics);
+        if (!chatExpanded) {
+            var notes = firstRelease != null ? firstRelease : offeredRelease != null ? offeredRelease : ReleaseNotes.installed();
+            if (notes == null && !ReleaseNotes.notes().isEmpty()) notes = ReleaseNotes.notes().get(0);
+            int header = offeredRelease == null ? 0 : 19;
+            releases.layout(f_96547_, notes, releasesX, 8 + header, releasesWidth, Math.max(20, releasesHeight - header));
+            releases.render(graphics, f_96547_, mouseX, mouseY);
+        }
         if (colorPicker != null) colorPicker.render(graphics, f_96547_);
         super.m_88315_(graphics, mouseX, mouseY, partialTick);
         if (!chatExpanded && (page == Page.TIMES || page == Page.RULES)) {
@@ -1387,6 +1481,7 @@ final class LobbyScreen extends Screen {
     private void renderContent(GuiGraphics graphics) {
         switch (page) {
             case GAME -> renderGame(graphics);
+            case PUBLIC, SAVED -> servers.render(graphics, page == Page.SAVED);
             case PROFILE -> ProfileCard.of(state.stats().extras()).draw(graphics, f_96547_, ownName(), left, content - 14, half(), 27);
             case EXTRAS -> extrasPanel.render(graphics, mouseX, mouseY);
             case CREATE -> {
@@ -1481,8 +1576,8 @@ final class LobbyScreen extends Screen {
             line(graphics, "Полигон · без наград", left, content + 5, half(), LIGHT);
             return;
         }
-        if (state.phase() == Lockdown.Phase.LOBBY && !PlayerProgress.owner) {
-            line(graphics, PlayerProgress.mode.label, second(), content - 22, half(), MUTED);
+        if (state.phase() == Lockdown.Phase.LOBBY && !PlayerProgress.owner && content >= 96) {
+            line(graphics, PlayerProgress.mode.label, second(), content - 43, half(), MUTED);
         }
         if (state.phase() != Lockdown.Phase.LOBBY) {
             line(graphics, state.phase() == Lockdown.Phase.WRAP_UP ? "Раунд завершён" : "Раунд идёт",
@@ -1497,12 +1592,12 @@ final class LobbyScreen extends Screen {
             return;
         }
         if (!state.joined()) {
-            line(graphics, "Лобби", left, content + 5, half(), LIGHT);
+            if (content >= 96) line(graphics, "Лобби", left, content + 5, half(), LIGHT);
             line(graphics, state.rooms().isEmpty() ? "Нет комнат" : "Присоединиться · " + state.rooms().size(),
                     second(), content + 5, half(), MUTED);
             return;
         }
-        line(graphics, state.random() ? "Роли распределяются случайно" : "Ваша роль в раунде",
+        if (content >= 96) line(graphics, state.random() ? "Роли распределяются случайно" : "Ваша роль в раунде",
                 left, content + 5, half(), LIGHT);
         line(graphics, "Игроки · " + state.participants(), second(), content + 5, half(), LIGHT);
         line(graphics, state.rules().mode().label + " · " + state.minutes() + " мин", second(), content + 18, half(), MUTED);
@@ -1571,6 +1666,7 @@ final class LobbyScreen extends Screen {
 
     @Override
     public boolean m_6050_(double mouseX, double mouseY, double delta) {
+        if (!chatExpanded && state.phase() != Lockdown.Phase.COUNTDOWN && releases.wheel(mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.EXTRAS && extrasPanel.scroll(mouseX, mouseY, delta)) return true;
         if (chatInput != null && mouseX >= chatLeft && mouseX < chatRight
                 && mouseY >= chatTop && mouseY < chatBottom - ROW) {
@@ -1589,6 +1685,7 @@ final class LobbyScreen extends Screen {
     public boolean m_6375_(double x, double y, int button) {
         if (state.phase() == Lockdown.Phase.COUNTDOWN) return super.m_6375_(x, y, button);
         if (rebinding == null) {
+            if (button == 0 && !chatExpanded && releases.click(f_96541_, this, x, y)) return true;
             if (button == 0 && !chatExpanded && page == Page.SHOP && shopSkills.click(x, y)) return true;
             if (button == 0 && !chatExpanded && (page == Page.SKINS || page == Page.SHOP) && x >= second() && x < right
                     && y >= content + 35 && y < (page == Page.SHOP ? classPreviewBottom() : bottom)) {
@@ -1639,6 +1736,7 @@ final class LobbyScreen extends Screen {
             submitTimes();
             return true;
         }
+        if ((page == Page.SAVED) && (key == 257 || key == 335) && servers.submit()) return true;
         if (durationInput != null && durationInput.m_142518_() && (key == 257 || key == 335)) {
             submitDuration();
             return true;
@@ -1668,6 +1766,10 @@ final class LobbyScreen extends Screen {
 
     @Override
     public void m_7379_() {
+        if (standalone()) {
+            f_96541_.m_91152_(titleParent);
+            return;
+        }
         if (page == Page.EXTRAS) {
             navigate(extrasReturn);
             return;

@@ -10,6 +10,9 @@ $dependencies = @(
     'net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar'
     'net/minecraftforge/forge/1.20.1-47.4.32/forge-1.20.1-47.4.32-universal.jar'
     'net/minecraftforge/javafmllanguage/1.20.1-47.4.32/javafmllanguage-1.20.1-47.4.32.jar'
+    'net/minecraftforge/forgespi/7.0.1/forgespi-7.0.1.jar'
+    'org/apache/maven/maven-artifact/3.8.5/maven-artifact-3.8.5.jar'
+    'it/unimi/dsi/fastutil/8.5.9/fastutil-8.5.9.jar'
     'net/minecraftforge/fmlcore/1.20.1-47.4.32/fmlcore-1.20.1-47.4.32.jar'
     'net/minecraftforge/fmlloader/1.20.1-47.4.32/fmlloader-1.20.1-47.4.32.jar'
     'net/minecraftforge/eventbus/6.2.33/eventbus-6.2.33.jar'
@@ -72,7 +75,7 @@ $metadata = foreach ($mod in $embedded) {
 
 $manifest = Join-Path $build 'manifest.mf'
 Set-Content -LiteralPath $manifest -Encoding ascii -Value @('Manifest-Version: 1.0','MixinConfigs: lockdown.mixins.json','')
-$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.15.79-test-forge-1.20.1.jar'
+$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.15.80-test-forge-1.20.1.jar'
 & (Join-Path $JavaBin 'jar.exe') --create --file $artifact --manifest $manifest -C $classes . -C (Join-Path $PSScriptRoot 'src/main/resources') .
 if ($LASTEXITCODE) { throw 'Packaging failed.' }
 Get-Item -LiteralPath $artifact

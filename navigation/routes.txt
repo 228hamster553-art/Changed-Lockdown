@@ -62,3 +62,5 @@
 Полигон|LobbyExtras.dossier Lockdown.practice Lockdown.spawnPracticeTarget
 Трофеи и архив|RoundExtras.event WorldStats.event ProfileExtras.event LobbyExtras.archive
 Операции недели|WorldStats.operations ProfileExtras.rotate ProfileExtras.event LobbyExtras.renderWeek
+Сводка релизов|LobbyScreen.buildReleases ReleaseNotes.refresh ReleasePanel.wheel ReleasePanel.click
+Каталог серверов|LobbyScreen.buildServerTabs ServerBrowser.refresh ServerBrowser.connect ServerPublication.tick
