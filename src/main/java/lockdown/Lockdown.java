@@ -198,6 +198,7 @@ public final class Lockdown {
     private static final class Games {
         final Round common = new Round(new LobbyRoom());
         final Map<Integer, Round> rooms = new LinkedHashMap<>();
+        final Map<UUID, FinishedReturn> finishedReturns = new HashMap<>();
         int nextId = 1;
 
         Round of(UUID id) {
@@ -209,6 +210,7 @@ public final class Lockdown {
         }
 
         void prune() {
+            finishedReturns.values().removeIf(entry -> System.nanoTime() >= entry.until());
             rooms.values().removeIf(round -> !round.room.exists() && round.phase == Phase.LOBBY
                     && round.returnOnRespawn.isEmpty() && round.lobbyOnRespawn.isEmpty());
         }
@@ -219,6 +221,8 @@ public final class Lockdown {
             return result;
         }
     }
+
+    private record FinishedReturn(Round round, long until) {}
 
     private static Games games(MinecraftServer server) {
         return GAMES.computeIfAbsent(server, ignored -> new Games());
@@ -239,6 +243,13 @@ public final class Lockdown {
             if (round.room.exists()) list.add(round.room.info(server, id, round.phase != Phase.LOBBY, inCombat(round)));
         });
         return list;
+    }
+
+    static int roomId(ServerPlayer player) {
+        var games = games(player.m_20194_());
+        var current = games.of(player.m_20148_());
+        for (var entry : games.rooms.entrySet()) if (entry.getValue() == current) return entry.getKey();
+        return -1;
     }
 
     static void sendLobby(ServerPlayer player, boolean open, String notice) {
@@ -308,9 +319,19 @@ public final class Lockdown {
     static List<ServerPlayer> online(MinecraftServer s){return s.m_6846_().m_11314_();}
     static ServerPlayer find(MinecraftServer s, UUID id) {
         for (ServerPlayer p : online(s)) if (p.m_20148_().equals(id)) return p;
-        var target = games(s).of(id).practiceTarget;
+        var round = games(s).of(id);
+        var seat = round.away.get(id);
+        if (seat != null) return seat.body;
+        var target = round.practiceTarget;
         return target != null && target.m_20148_().equals(id) ? target : null;
     }
+    static List<ServerPlayer> actors(MinecraftServer server, Round round) {
+        var actors = new ArrayList<>(online(server));
+        for (var seat : round.away.values()) if (active(round, seat.body.m_20148_())
+                && server.m_6846_().m_11259_(seat.body.m_20148_()) == null) actors.add(seat.body);
+        return actors;
+    }
+
     private static void broadcast(MinecraftServer s,Round r,String message){for(ServerPlayer p:online(s))if(r.roles.containsKey(p.m_20148_()))tell(p,message);}
     private static boolean admin(CommandSourceStack s){return s.m_6761_(2);}
     private static LiteralArgumentBuilder<CommandSourceStack> literal(String s){return LiteralArgumentBuilder.literal(s);}
@@ -342,6 +363,7 @@ public final class Lockdown {
         final Map<UUID,String> resolved=new HashMap<>();
         final Set<UUID> transformed=new HashSet<>(), eliminated=new HashSet<>(), escaped=new HashSet<>();
         final Set<UUID> abandoned = new HashSet<>();
+        final Map<UUID, ReturnSeat> away = new HashMap<>();
         RoundReport report = new RoundReport();
         final Set<UUID> spectators = new HashSet<>();
         final Map<UUID, UUID> watching = new HashMap<>();
@@ -1379,6 +1401,7 @@ public final class Lockdown {
         round.puddles.clear();
         round.shards.forEach(Entity::m_146870_);
         round.shards.clear();
+        closeSeats(server, round);
         for (var entry : round.vitals.entrySet()) {
             setCamouflage(server, entry.getKey(), entry.getValue(), 0);
             if (entry.getValue().disguise != null) syncDisguise(server, entry.getKey(), null);
@@ -1463,7 +1486,7 @@ public final class Lockdown {
         if (!inCombat(round) || round.practice) return;
         int survivors = 0;
         int hunters = 0;
-        for (ServerPlayer player : online(server)) {
+        for (ServerPlayer player : actors(server, round)) {
             UUID id = player.m_20148_();
             if (!active(round, id)) continue;
             if (round.roles.get(id).hunter) hunters++;
@@ -1513,6 +1536,7 @@ public final class Lockdown {
             HealthSync.scene(viewer, new RoundReport.Scene(false, heading, summary, round.report.mvp(round.rules.standard())));
             RoleTitle.clear(viewer);
         }
+        closeSeats(server, round);
         for (var entry : round.vitals.entrySet()) {
             setCamouflage(server, entry.getKey(), entry.getValue(), 0);
             ServerPlayer player = find(server, entry.getKey());
@@ -2122,7 +2146,7 @@ public final class Lockdown {
     }
 
     static List<ServerPlayer> activeSurvivors(ServerPlayer hunter, Round round) {
-        var players = new ArrayList<>(online(hunter.m_20194_()));
+        var players = actors(hunter.m_20194_(), round);
         if (round.practiceTarget != null) players.add(round.practiceTarget);
         return players.stream()
                 .filter(p -> p.m_9236_() == hunter.m_9236_() && p.m_6084_() && active(round, p.m_20148_()))
@@ -2312,7 +2336,7 @@ public final class Lockdown {
     }
 
     private static void updateGrabs(MinecraftServer server, Round round) {
-        for (ServerPlayer hunter : online(server)) {
+        for (ServerPlayer hunter : actors(server, round)) {
             UUID id = hunter.m_20148_();
             Role role = round.roles.get(id);
             if (role == null || !role.hunter || !active(round, id)) continue;
@@ -2638,7 +2662,7 @@ public final class Lockdown {
 
     private static void updatePhysicalState(MinecraftServer server, Round round) {
         if (round.ticks % 5 == 0) scanAdrenaline(server, round);
-        for (ServerPlayer player : online(server)) {
+        for (ServerPlayer player : actors(server, round)) {
             UUID id = player.m_20148_();
             Vitals vitals = round.vitals.get(id);
             if (vitals == null || !active(round, id)) continue;
@@ -2894,7 +2918,7 @@ public final class Lockdown {
         var ducts = VentNetwork.nearbyDucts(level, origin, 3);
         ServerPlayer closest = null;
         int closestDistance = 4;
-        for (var hunter : online(server)) {
+        for (var hunter : actors(server, round)) {
             if (hunter.m_9236_() != level || !isHunterVersusSurvivor(round, hunter, survivor)
                     || !active(round, hunter.m_20148_()) || !hunter.m_6084_()) continue;
             int distance = ducts.getOrDefault(hunter.m_20183_(), 4);
@@ -3136,6 +3160,7 @@ public final class Lockdown {
             }
             return;
         }
+        if (inCombat(round)) tickSeats(server, round);
         if (round.checkWinAfterDeath) {
             round.checkWinAfterDeath = false;
             checkWin(server, round);
@@ -3198,6 +3223,81 @@ public final class Lockdown {
             }
         }
     }
+    private static void closeSeats(MinecraftServer server, Round round) {
+        var games = games(server);
+        long until = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
+        var returning = new HashSet<>(round.away.keySet());
+        returning.addAll(round.abandoned);
+        for (UUID id : returning) if (server.m_6846_().m_11259_(id) == null)
+            games.finishedReturns.put(id, new FinishedReturn(round, until));
+        for (var seat : round.away.values()) {
+            seat.remove(server);
+            round.room.remove(seat.body);
+        }
+        round.away.clear();
+    }
+
+    private static void tickSeats(MinecraftServer server, Round round) {
+        for (var entry : List.copyOf(round.away.entrySet())) {
+            UUID id = entry.getKey();
+            var seat = entry.getValue();
+            if (seat.expired()) {
+                expireSeat(server, round, id, seat);
+            } else if (active(round, id)) {
+                if (seat.spawn(server, round) && round.transformed.contains(id)) {
+                    String form = round.resolved.get(id);
+                    if (form != null) transform(seat.body, form);
+                }
+                seat.tickEffects();
+            } else {
+                seat.remove(server);
+            }
+        }
+    }
+
+    private static void expireSeat(MinecraftServer server, Round round, UUID id, ReturnSeat seat) {
+        round.away.remove(id);
+        if (active(round, id)) {
+            returnKeys(seat.body, round);
+            round.abandoned.add(id);
+            round.eliminated.add(id);
+            round.checkWinAfterDeath = true;
+        }
+        seat.remove(server);
+        round.room.remove(seat.body);
+    }
+
+    private static void reserve(ServerPlayer player, Round round) {
+        UUID id = player.m_20148_();
+        var vitals = round.vitals.get(id);
+        round.devices.interrupt(player);
+        round.generators.interrupt(player);
+        stopWatching(player.m_20194_(), round, id);
+        round.watching.remove(id);
+        round.room.forgetChatRate(player);
+        LobbyVoice.leave(player, round.room);
+        Intercom.clear(player);
+        AccessControl.clearSelection(player);
+        if (vitals != null) {
+            releaseGrab(player);
+            cancelLunge(player, vitals);
+            vitals.passage = null;
+            vitals.openingCrate = null;
+        }
+        var seat = new ReturnSeat(player);
+        round.away.put(id, seat);
+        clearRoundInventory(player);
+        if (round.transformed.contains(id)) reset(player);
+        Stamina.clearEffects(player);
+        CombatState.clear(player);
+        player.m_21219_();
+        var origin = round.returnPoints.get(id);
+        if (origin != null && player.m_6084_()) origin.teleport(player);
+        var mode = round.previousModes.get(id);
+        if (mode != null) player.m_143403_(mode);
+        round.room.sync(player.m_20194_(), false);
+    }
+
     @SubscribeEvent
     public void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
@@ -3205,6 +3305,10 @@ public final class Lockdown {
         WorldStats.get(server).disconnect(player.m_20148_());
         Round round = round(player);
         UUID id = player.m_20148_();
+        if (inCombat(round) && !round.practice && round.roles.containsKey(id) && !round.abandoned.contains(id) && round.room.contains(id)) {
+            reserve(player, round);
+            return;
+        }
         var vitals = round.vitals.get(id);
         if (vitals != null) {
             vitals.vent.clear(player);
@@ -3267,6 +3371,36 @@ public final class Lockdown {
             }
         }
     }
+    private static boolean resume(ServerPlayer player, Round round) {
+        UUID id = player.m_20148_();
+        var seat = round.away.get(id);
+        if (seat != null && seat.expired()) {
+            expireSeat(player.m_20194_(), round, id, seat);
+            seat = null;
+        }
+        if (seat == null) {
+            if (!round.abandoned.contains(id)) return false;
+            joinSpectator(player, round);
+            return true;
+        }
+        round.away.remove(id);
+        seat.remove(player.m_20194_(), false);
+        LobbyVoice.join(player, round.room);
+        if (!active(round, id)) {
+            spectate(player, round, true);
+        } else {
+            if (round.transformed.contains(id)) transform(player, round.resolved.get(id));
+            seat.restore(player);
+            var vitals = round.vitals.get(id);
+            vitals.sync(player);
+            vitals.stamina.sync(player, vitals.adrenaline.strength(player.m_9236_().m_46467_()));
+            if (round.roles.get(id).hunter) syncHunter(player, round, vitals, player.m_9236_().m_46467_());
+        }
+        syncProfile(player, round);
+        round.room.sync(player.m_20194_(), false);
+        return true;
+    }
+
     @SubscribeEvent
     public void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
@@ -3296,6 +3430,15 @@ public final class Lockdown {
         } else if (TestArena.get(player.m_20194_()).ready()) {
             player.m_143403_(GameType.ADVENTURE);
             TestArena.lobby(player);
+        }
+        if (inCombat(round) && resume(player, round)) return;
+        var finished = games(player.m_20194_()).finishedReturns.remove(id);
+        if (finished != null && System.nanoTime() < finished.until() && finished.round().phase == Phase.LOBBY
+                && finished.round().room.exists() && round.phase == Phase.LOBBY && !round.room.contains(id)) {
+            finished.round().room.handle(player, new LobbyProtocol.Request(LobbyProtocol.Action.JOIN, 0, ""));
+            var destination = round(player);
+            destination.room.send(player, true, "Раунд завершён.");
+            return;
         }
         if (round.phase != Phase.LOBBY && round.eliminated.contains(id)) spectate(player, round, true);
         HealthSync.hide(player);

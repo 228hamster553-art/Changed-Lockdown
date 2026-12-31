@@ -118,6 +118,7 @@ public final class LobbyClient {
 
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        MatchReturn.disconnected();
         opened = HealthSync.openLobby;
         LobbyTransition.reset();
         LobbyScreen.resetEntrance();
@@ -146,6 +147,7 @@ public final class LobbyClient {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft client = Minecraft.m_91087_();
         if (client.f_91074_ == null) {
+            ModUpdates.reconnect(client);
             LobbyMusic.tick(client, false);
             return;
         }
@@ -172,7 +174,8 @@ public final class LobbyClient {
         ServerBrowser.watchOnJoin(client, state);
         if (opened != HealthSync.openLobby && client.f_91074_.m_6084_()) {
             opened = HealthSync.openLobby;
-            if (!state.editing() && !(client.f_91080_ instanceof LobbyScreen)) client.m_91152_(new LobbyScreen());
+            if (!state.editing() && !(client.f_91080_ instanceof LobbyScreen))
+                client.m_91152_(state.canWatch() ? new LobbyScreen(LobbyScreen.Page.WATCH) : new LobbyScreen());
         }
         if (state.editing() && client.f_91080_ instanceof LobbyScreen) client.m_91152_(null);
         if (state.locked() && client.f_91080_ == null && client.f_91074_.m_6084_()) {
@@ -222,6 +225,8 @@ public final class LobbyClient {
     @SubscribeEvent
     public static void addDirectoryEntry(ScreenEvent.Init.Post event) {
         if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen title)) return;
+        MatchReturn.add(event, title);
+        ModUpdates.check(Minecraft.m_91087_());
         int width = 126;
         var button = new LobbyScreen.FlatButton(8, 8, width, "Changed: Lockdown", false,
                 () -> Minecraft.m_91087_().m_91152_(new LobbyScreen(title)));

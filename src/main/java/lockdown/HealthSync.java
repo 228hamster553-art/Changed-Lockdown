@@ -19,7 +19,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.util.FakePlayer;
 
 public final class HealthSync {
-    static final String VERSION = "66";
+    static final String VERSION = "67";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("lockdown", "round_health"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -54,6 +54,7 @@ public final class HealthSync {
     private HealthSync() {}
 
     static void register() {
+        clientPacket(30, MatchTicket.class, MatchTicket::write, MatchTicket::read, MatchReturn::received);
         clientPacket(28, ProgressSync.Update.class, ProgressSync.Update::write, ProgressSync.Update::read, PlayerProgress::receive);
         CHANNEL.registerMessage(29, ProgressSync.Reply.class, ProgressSync.Reply::write,
                 ProgressSync.Reply::read, (packet, supplier) -> {
@@ -302,6 +303,9 @@ public final class HealthSync {
 
     static void lobby(ServerPlayer player, LobbyProtocol.State state) {
         send(player, state);
+        boolean playing = state.phase() == Lockdown.Phase.RUNNING || state.phase() == Lockdown.Phase.FINAL;
+        int room = playing && state.joined() && !state.practice() ? Lockdown.roomId(player) : -1;
+        send(player, new MatchTicket(room, state.rules().mode().label, DirectoryHttp.VERSION));
     }
 
     static void send(ServerPlayer player, int current, int maximum, int shield, int maxShield, int unstable, int temporary) {

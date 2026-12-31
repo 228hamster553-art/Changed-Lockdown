@@ -75,7 +75,7 @@ final class ServerBrowser {
             var byAddress = new HashMap<String, ServerDirectory.Entry>();
             entries.forEach(entry -> byAddress.put(entry.address().toLowerCase(Locale.ROOT), entry));
             filtered = favorites.stream().map(addr -> byAddress.getOrDefault(addr.toLowerCase(Locale.ROOT),
-                    new ServerDirectory.Entry(addr, addr, -1, 0, "—", "Подключение по адресу", "", "", -1))).toList();
+                    new ServerDirectory.Entry(addr, addr, -1, 0, "—", "Подключение по адресу", "", "", -1, "", ""))).toList();
         } else filtered = entries.stream().filter(row -> empty || row.online() > 0).toList();
         int perPage = Math.max(1, (bottom - top - 48) / 44);
         int maxPage = Math.max(0, (filtered.size() - 1) / perPage);
@@ -88,8 +88,16 @@ final class ServerBrowser {
             boolean watching = row.watchRoom() >= 0 && row.status().equals("Идёт раунд");
             int action = Math.min(92, width / 2);
             int controls = right - action - 3;
-            control(controls, y + 23, action, watching ? "Наблюдать" : "Подключиться",
-                    usable, false, () -> connect(row));
+            String dependencies = row.dependencies();
+            control(controls, y + 23, action, !dependencies.isEmpty() ? "Зависимости" :
+                            !usable ? "Скачать и перезапустить" : watching ? "Наблюдать" : "Подключиться",
+                    true, false, () -> {
+                        if (dependencies.isEmpty()) connect(row);
+                        else {
+                            notice = "Требуются " + dependencies;
+                            owner.rebuildExtras();
+                        }
+                    });
             if (saved) control(controls - 20, y + 23, 17, "×", true, false, () -> remove(row.address()));
             else if (!favorites.contains(row.address())) control(controls - 20, y + 23, 17, "+", true, false, () -> add(row.address()));
         }
@@ -172,25 +180,34 @@ final class ServerBrowser {
     }
 
     private void connect(ServerDirectory.Entry row) {
+        if (!row.protocol().isBlank() && !row.compatible()) {
+            ModUpdates.require(owner, row.version(), row.address());
+            return;
+        }
+        connectTo(owner, row.name(), row.address(), row.status().equals("Идёт раунд") ? row.watchRoom() : -1);
+    }
+
+    static void connectTo(net.minecraft.client.gui.screens.Screen parent, String name, String target, int watchRoom) {
         var client = Minecraft.m_91087_();
-        pendingRoom = row.status().equals("Идёт раунд") ? row.watchRoom() : -1;
-        pendingAddress = row.address();
+        pendingRoom = watchRoom;
+        pendingAddress = target;
         pendingUntil = System.nanoTime() + 90_000_000_000L;
-        var back = client.f_91073_ == null ? owner : new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
+        var back = client.f_91073_ == null ? parent : new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
         if (client.f_91073_ != null) {
+            MatchReturn.leaving();
             client.f_91073_.m_7462_();
             if (client.m_91092_() != null) client.m_91320_(new GenericDirtMessageScreen(Component.m_237113_("Сохранение мира…")));
             else client.m_91399_();
         }
-        var address = ServerAddress.m_171864_(row.address());
+        var address = ServerAddress.m_171864_(target);
         boolean loopback = Set.of("localhost", "127.0.0.1", "::1", "[::1]").contains(address.m_171863_());
-        ConnectScreen.m_278792_(back, client, address, new ServerData(row.name(), row.address(), loopback), false);
+        ConnectScreen.m_278792_(back, client, address, new ServerData(name, target, loopback), false);
     }
 
     static void watchOnJoin(Minecraft client, LobbyProtocol.State state) {
         if (pendingRoom < 0 || System.nanoTime() > pendingUntil) return;
         var server = client.m_91089_();
-        if (server == null || !server.f_105362_.equalsIgnoreCase(pendingAddress)) return;
+        if (server == null || !server.f_105363_.equalsIgnoreCase(pendingAddress)) return;
         for (var room : state.rooms()) if (room.id() == pendingRoom && room.watchable()) {
             pendingRoom = -1;
             HealthSync.request(LobbyProtocol.Action.JOIN, room.id(), "");

@@ -47,15 +47,16 @@ async function heartbeat(req, res) {
             if (bytes > 2048) return json(res, 413, {});
             chunks.push(chunk);
         }
-        const { online, capacity, mode, status, version, protocol, watchRoom } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const { online, capacity, mode, status, version, protocol, watchRoom, changed = "", addon = "" } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!integer(capacity, 1, 100000) || !integer(online, 0, 100000)
                 || !modes.has(mode) || !phases.has(status)
                 || typeof version !== 'string' || !/^[0-9][0-9A-Za-z.-]{0,39}$/.test(version)
                 || typeof protocol !== 'string' || !/^[0-9]{1,10}$/.test(protocol)
+                || ![changed, addon].every(value => typeof value === "string" && /^[0-9A-Za-z.+-]{0,40}$/.test(value))
                 || !integer(watchRoom, -1, 0x7fffffff) || (watchRoom >= 0 && status !== 'Идёт раунд')) return json(res, 400, {});
         live.set(registered.address, {
             expires: Date.now() + interval,
-            entry: { ...registered, online, capacity, mode, status, version, protocol, watchRoom },
+            entry: { ...registered, online, capacity, mode, status, version, protocol, watchRoom, changed, addon },
         });
         return json(res, 200, {});
     } catch {

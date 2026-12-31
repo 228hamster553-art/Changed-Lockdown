@@ -18,7 +18,7 @@ import static lockdown.LobbyProtocol.*;
 
 final class LobbyScreen extends Screen {
     enum Page { GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
-    private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS }
+    private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS, UPDATES }
 
     static final int LIGHT = 0xffeff2f3;
     static final int MUTED = 0xffa4adb3;
@@ -33,6 +33,8 @@ final class LobbyScreen extends Screen {
     private WorldStats.Mode storage;
     private Screen titleParent;
     private ReleaseNotes.Release offeredRelease;
+    private lockdown.updater.SignedRelease.Build update;
+    private boolean updateReady;
     private ReleaseNotes.Release firstRelease;
     private final ReleasePanel releases = new ReleasePanel();
     private int releasesX, releasesWidth, releasesHeight;
@@ -163,6 +165,7 @@ final class LobbyScreen extends Screen {
     protected void m_7856_() {
         state = standalone() ? State.EMPTY : HealthSync.lobby;
         ReleaseNotes.refresh(f_96541_);
+        ModUpdates.check(f_96541_);
         if (!initialized) {
             initialized = true;
             motion.enter(!entered);
@@ -180,8 +183,11 @@ final class LobbyScreen extends Screen {
     @Override
     public void m_86600_() {
         ReleaseNotes.refresh(f_96541_);
+        ModUpdates.check(f_96541_);
         var newest = ReleaseNotes.available();
-        if (!java.util.Objects.equals(newest, offeredRelease)) build();
+        if (!java.util.Objects.equals(newest, offeredRelease) ||
+                updateReady != (ModUpdates.ready() != null) ||
+                !java.util.Objects.equals(update, ModUpdates.ready() != null ? ModUpdates.ready() : ModUpdates.latest())) build();
         if (state.phase() == Lockdown.Phase.LOBBY && !chatExpanded && ReleaseNotes.unseen() && f_96541_.f_91080_ == this) {
             firstRelease = ReleaseNotes.installed();
             ReleaseNotes.markSeen();
@@ -348,6 +354,7 @@ final class LobbyScreen extends Screen {
             };
             case SETTINGS -> switch (settings) {
                 case MUSIC -> 150;
+                case UPDATES -> 115;
                 case PALETTE -> 170;
                 case KEYS -> skillPage == 0 ? 222 : 122;
                 case VOICE -> 171;
@@ -439,13 +446,21 @@ final class LobbyScreen extends Screen {
 
     private void buildReleases() {
         offeredRelease = ReleaseNotes.available();
+        update = ModUpdates.ready() != null ? ModUpdates.ready() : ModUpdates.latest();
+        updateReady = ModUpdates.ready() != null;
         int rightEdge = f_96543_ - (chatDocked ? 18 : 12);
         releasesWidth = chatDocked ? rightEdge - right - 22 : Math.min(290, f_96543_ / 2);
         releasesX = rightEdge - releasesWidth;
         int available = chatDocked ? Math.max(43, f_96544_ - 200 - (f_96544_ >= 350 ? 76 : 29))
                 : Math.max(24, content - 28);
         releasesHeight = Math.min(available, Math.max(43, f_96544_ * 27 / 100));
-        if (offeredRelease != null) {
+        if (update != null) {
+            String label = (update.equals(ModUpdates.ready()) ? "Обновление готово · " : "Доступно обновление · ") + update.version();
+            var header = new FlatButton(releasesX, 8, releasesWidth, label, true,
+                    () -> ModUpdates.require(this, update.version(), null));
+            header.fit = true;
+            m_142416_(header);
+        } else if (offeredRelease != null) {
             String label = "Доступно обновление · " + offeredRelease.version() + " · " + offeredRelease.date();
             var header = new FlatButton(releasesX, 8, releasesWidth, label, true, () -> firstRelease = null);
             header.fit = true;
@@ -1199,7 +1214,7 @@ final class LobbyScreen extends Screen {
     }
 
     private void buildSettings() {
-        int tabWidth = (right - left - 4 * GAP) / 5;
+        int tabWidth = (right - left + GAP) / Settings.values().length - GAP;
         for (Settings tab : Settings.values()) {
             String name = switch (tab) {
                 case MUSIC -> "Музыка";
@@ -1207,12 +1222,26 @@ final class LobbyScreen extends Screen {
                 case KEYS -> "Бинды";
                 case VOICE -> "Голос";
                 case ACOUSTICS -> "Акустика";
+                case UPDATES -> "Обновления";
             };
-            button(left + tab.ordinal() * (tabWidth + GAP), content, tabWidth, name, true, settings == tab,
+            var tabButton = (FlatButton) button(left + tab.ordinal() * (tabWidth + GAP), content, tabWidth, name, true, settings == tab,
                     () -> { changePage(false); settings = tab; rebinding = null; build(); });
+            tabButton.fit = true;
         }
         int y = content + 21;
-        if (settings == Settings.MUSIC) {
+        if (settings == Settings.UPDATES) {
+            var prefs = LobbyPreferences.get();
+            for (boolean auto : new boolean[]{false, true}) {
+                var choice = (FlatButton) button(left, y + (auto ? ROW : 0), right - left,
+                        auto ? "Скачивать автоматически" : "Только уведомлять", true, auto == prefs.autoUpdate, () -> {
+                            prefs.autoUpdate = auto;
+                            prefs.save();
+                            if (auto) ModUpdates.automatic(f_96541_);
+                            build();
+                        });
+                choice.fit = true;
+            }
+        } else if (settings == Settings.MUSIC) {
             m_142416_(new VolumeSlider(left, y, half(), false));
             m_142416_(new VolumeSlider(second(), y, half(), true));
             button(left, y + ROW, half(), "Следующий трек", true, false, () -> LobbyMusic.skip(f_96541_));
@@ -1348,7 +1377,7 @@ final class LobbyScreen extends Screen {
         if (!chatExpanded) {
             var notes = firstRelease != null ? firstRelease : offeredRelease != null ? offeredRelease : ReleaseNotes.installed();
             if (notes == null && !ReleaseNotes.notes().isEmpty()) notes = ReleaseNotes.notes().get(0);
-            int header = offeredRelease == null ? 0 : 19;
+            int header = offeredRelease == null && update == null ? 0 : 19;
             releases.layout(f_96547_, notes, releasesX, 8 + header, releasesWidth, Math.max(20, releasesHeight - header));
             releases.render(graphics, f_96547_, mouseX, mouseY);
         }
@@ -1550,7 +1579,10 @@ final class LobbyScreen extends Screen {
                         second(), content, half(), MUTED);
             }
             case SETTINGS -> {
-                if (settings == Settings.VOICE) {
+                if (settings == Settings.UPDATES) {
+                    line(graphics, "Установлено · " + DirectoryHttp.VERSION, left, content + 66, right - left, LIGHT);
+                    line(graphics, ModUpdates.notice(), left, content + 81, right - left, MUTED);
+                } else if (settings == Settings.VOICE) {
                     var connection = de.maxhenkel.voicechat.voice.client.ClientManager.getPlayerStateManager();
                     String status = connection == null || connection.isDisconnected() ? "Голосовой сервер не подключён"
                             : connection.isDisabled() ? "Голосовой чат выключен" : "Голосовой сервер подключён";
@@ -1794,6 +1826,7 @@ final class LobbyScreen extends Screen {
         var client = f_96541_;
         if (client.f_91073_ == null) return;
         boolean local = client.m_91092_() != null;
+        MatchReturn.leaving();
         client.f_91073_.m_7462_();
         if (local) client.m_91320_(new net.minecraft.client.gui.screens.GenericDirtMessageScreen(label("Сохранение мира…")));
         else client.m_91399_();
@@ -1857,7 +1890,7 @@ final class LobbyScreen extends Screen {
         private KeyMapping binding;
         private LobbyPreferences.Palette paletteChoice;
         private boolean countdownControl, profile, weekly;
-        boolean fit;
+        boolean fit, matchReturn;
         private long hoveredAt, pressedAt;
 
         FlatButton(int x, int y, int width, String text, boolean selected, Runnable action) {
@@ -1881,6 +1914,14 @@ final class LobbyScreen extends Screen {
             int x = m_252754_();
             int y = m_252907_();
             int width = m_5711_();
+            if (matchReturn) {
+                var font = net.minecraft.client.Minecraft.m_91087_().f_91062_;
+                graphics.m_280509_(x, y, x + width, y + 20, 0xe3192126);
+                ProfileCard.fit(graphics, font, MatchReturn.button(), x + 5, y + 6, width - 10, palette.accent);
+                graphics.m_280509_(x, y + 22, x + width - 21, y + 39, 0xcf15191d);
+                ProfileCard.fit(graphics, font, MatchReturn.details(), x + 5, y + 26, width - 31, LIGHT);
+                return;
+            }
             if (weekly) {
                 owner.renderWeekly(graphics, this, x, y, width, m_93694_());
                 return;

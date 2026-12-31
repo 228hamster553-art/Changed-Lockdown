@@ -7,8 +7,17 @@ import net.minecraft.client.multiplayer.resolver.ServerAddress;
 
 final class ServerDirectory {
     record Entry(String address, String name, int online, int capacity, String mode, String status,
-                 String version, String protocol, int watchRoom) {
+                 String version, String protocol, int watchRoom, String changed, String addon) {
         boolean compatible() { return HealthSync.VERSION.equals(protocol); }
+
+        String dependencies() {
+            var needed = new ArrayList<String>();
+            if (changed != null && !changed.isBlank() && !changed.equals(DirectoryHttp.installed("changed")))
+                needed.add("Changed " + changed);
+            if (addon != null && !addon.isBlank() && !addon.equals(DirectoryHttp.installed("changed_addon")))
+                needed.add("Changed Addon " + addon);
+            return String.join(" · ", needed);
+        }
     }
 
     static String url() {

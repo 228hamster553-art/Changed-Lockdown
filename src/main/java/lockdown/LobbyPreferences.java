@@ -76,6 +76,7 @@ final class LobbyPreferences {
     }
     int disabledTracks;
     boolean voiceKeysConfigured;
+    boolean autoUpdate;
 
     static LobbyPreferences get() {
         if (instance == null) instance = new LobbyPreferences();
@@ -97,6 +98,7 @@ final class LobbyPreferences {
             volume = readNumber(settings, "volume", 28, 100);
             disabledTracks = readNumber(settings, "disabledTracks", 0, 31);
             voiceKeysConfigured = Boolean.parseBoolean(settings.getProperty("voiceKeysConfigured"));
+            autoUpdate = Boolean.parseBoolean(settings.getProperty("autoUpdate"));
         } catch (IOException | IllegalArgumentException e) {
             LOG.log(System.Logger.Level.WARNING, "Unable to load Lockdown client settings", e);
         }
@@ -117,6 +119,7 @@ final class LobbyPreferences {
         settings.setProperty("volume", Integer.toString(volume));
         settings.setProperty("disabledTracks", Integer.toString(disabledTracks));
         settings.setProperty("voiceKeysConfigured", Boolean.toString(voiceKeysConfigured));
+        settings.setProperty("autoUpdate", Boolean.toString(autoUpdate));
         try {
             Files.createDirectories(file().getParent());
             try (var output = Files.newOutputStream(file())) {

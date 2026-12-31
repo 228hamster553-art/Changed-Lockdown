@@ -16,6 +16,10 @@ final class DirectoryHttp {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
     static final String VERSION = ModList.get().getModContainerById("lockdown").orElseThrow().getModInfo().getVersion().toString();
 
+    static String installed(String mod) {
+        return ModList.get().getModContainerById(mod).map(container -> container.getModInfo().getVersion().toString()).orElse("");
+    }
+
     static URI endpoint(String base, String path) {
         URI uri = URI.create(base.strip());
         String host = uri.getHost();

@@ -64,3 +64,5 @@
 Операции недели|WorldStats.operations ProfileExtras.rotate ProfileExtras.event LobbyExtras.renderWeek
 Сводка релизов|LobbyScreen.buildReleases ReleaseNotes.refresh ReleasePanel.wheel ReleasePanel.click
 Каталог серверов|LobbyScreen.buildServerTabs ServerBrowser.refresh ServerBrowser.connect ServerPublication.tick
+Возврат в матч|HealthSync.lobby MatchReturn.disconnected Lockdown.reserve ReturnSeat.spawn Lockdown.resume ReturnSeat.restore
+Автообновление|LobbyScreen.buildReleases ModUpdates.check ModUpdates.download UpdateScreen ModUpdates.install

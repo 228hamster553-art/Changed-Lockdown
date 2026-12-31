@@ -12,7 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class ServerPublication {
     private static long next;
     private static final System.Logger LOG = System.getLogger("lockdown-directory");
-    record Status(int online, int capacity, String mode, String status, String version, String protocol, int watchRoom) {}
+    record Status(int online, int capacity, String mode, String status, String version, String protocol, int watchRoom, String changed, String addon) {}
 
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
@@ -42,7 +42,8 @@ public final class ServerPublication {
         return new Status(Lockdown.online(server).size(), server.m_7418_(),
                 room == null ? "—" : room.mode().label,
                 room == null ? "Ожидание" : room.watchable() ? "Идёт раунд" : room.playing() ? "Подготовка" : "Лобби",
-                DirectoryHttp.VERSION, HealthSync.VERSION, room != null && room.watchable() ? room.id() : -1);
+                DirectoryHttp.VERSION, HealthSync.VERSION, room != null && room.watchable() ? room.id() : -1,
+                DirectoryHttp.installed("changed"), DirectoryHttp.installed("changed_addon"));
     }
 
     private ServerPublication() {}
