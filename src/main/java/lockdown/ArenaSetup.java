@@ -34,10 +34,12 @@ final class ArenaSetup extends SavedData {
     private final List<ExitSite> exits = new ArrayList<>();
     private boolean exitsInstalled;
     private boolean legacyTrainingExitsChecked;
+    private boolean b01Crates;
 
     private ArenaSetup() {}
 
     private ArenaSetup(CompoundTag tag) {
+        b01Crates = tag.m_128471_("B01Crates");
         training = tag.m_128471_("Training");
         newTrainingLayout = tag.m_128471_("NewTrainingLayout");
         standardInstalled = tag.m_128471_("StandardInstalled");
@@ -79,6 +81,7 @@ final class ArenaSetup extends SavedData {
 
     @Override
     public CompoundTag m_7176_(CompoundTag tag) {
+        tag.m_128379_("B01Crates", b01Crates);
         tag.m_128379_("Training", training);
         tag.m_128379_("NewTrainingLayout", newTrainingLayout);
         tag.m_128379_("StandardInstalled", standardInstalled);
@@ -195,6 +198,9 @@ final class ArenaSetup extends SavedData {
         hunters.forEach(p -> positions.add(p.block()));
         exits.forEach(site -> positions.add(site.point().block()));
         positions.addAll(VentNetwork.get(level).positions());
+        for (var circuit : FacilityWiring.get(level).circuits()) {
+            positions.addAll(List.of(circuit.panel(), circuit.generator(), circuit.first(), circuit.second()));
+        }
         if (positions.isEmpty()) return new BlockPos[]{BlockPos.f_121853_, BlockPos.f_121853_};
         int minX = Integer.MAX_VALUE, minY = minX, minZ = minX;
         int maxX = Integer.MIN_VALUE, maxY = maxX, maxZ = maxX;
@@ -208,6 +214,31 @@ final class ArenaSetup extends SavedData {
         }
         return new BlockPos[]{new BlockPos(minX - 16, minY - 8, minZ - 16),
                 new BlockPos(maxX + 16, maxY + 12, maxZ + 16)};
+    }
+
+    void installB01ServiceLift(ServerLevel level) {
+        if (!AccessControl.get(level).isB01()) return;
+        if (!b01Crates) {
+            for (var pos : List.of(new BlockPos(52, 101, 47), new BlockPos(101, 92, 44),
+                    new BlockPos(164, 83, 140), new BlockPos(20, 92, 49), new BlockPos(148, 74, 45),
+                    new BlockPos(21, 74, 130))) {
+                if (level.m_8055_(pos).m_60795_() && level.m_8055_(pos.m_7495_()).m_60783_(level, pos.m_7495_(), net.minecraft.core.Direction.UP)) {
+                    level.m_7731_(pos, StandardObjectives.BOX.get().m_49966_(), 3);
+                }
+            }
+            b01Crates = true;
+            m_77762_();
+        }
+        if (exits.stream().anyMatch(site -> ExitObjective.lift(site.kind()))) return;
+        for (int i = 0; i < exits.size(); i++) {
+            var site = exits.get(i);
+            if (site.kind() == ExitSite.Kind.PLAIN && site.point().block().m_7495_().equals(FacilitySystems.LIFT)
+                    && exits.stream().filter(exit -> exit.kind() == ExitSite.Kind.PLAIN).count() > 1) {
+                exits.set(i, new ExitSite(site.point(), 2, ExitSite.Kind.CARGO));
+                m_77762_();
+                return;
+            }
+        }
     }
 
     List<ExitSite> exits() {
@@ -472,7 +503,7 @@ final class ArenaSetup extends SavedData {
             return true;
         }
 
-        private BlockPos block() {
+        BlockPos block() {
             return BlockPos.m_274561_(x, y, z);
         }
 

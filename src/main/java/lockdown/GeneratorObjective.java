@@ -37,6 +37,14 @@ final class GeneratorObjective {
         new BlockPos(106, 93, 42), new BlockPos(90, 84, 48), new BlockPos(173, 75, 90)
     };
 
+    private record Mount(BlockPos center, Direction facing) {}
+    private static final List<Mount> B01_STANDARD = List.of(
+            new Mount(new BlockPos(67, 102, 56), Direction.WEST),
+            new Mount(new BlockPos(154, 102, 53), Direction.SOUTH),
+            new Mount(new BlockPos(39, 93, 55), Direction.WEST),
+            new Mount(new BlockPos(147, 75, 51), Direction.NORTH),
+            new Mount(new BlockPos(149, 66, 85), Direction.EAST));
+
     private final Map<BlockPos, Repair> repairs = new HashMap<>();
     private final Map<UUID, Worker> workers = new HashMap<>();
     private final Map<UUID, GeneratorHud> sent = new HashMap<>();
@@ -81,10 +89,12 @@ final class GeneratorObjective {
 
     private static final class Installation extends SavedData {
         boolean installed;
+        boolean standard;
 
         @Override
         public CompoundTag m_7176_(CompoundTag tag) {
             tag.m_128379_("Installed", installed);
+            tag.m_128379_("Standard", standard);
             return tag;
         }
     }
@@ -93,16 +103,23 @@ final class GeneratorObjective {
         Installation setup = level.m_8895_().m_164861_(tag -> {
             Installation saved = new Installation();
             saved.installed = tag.m_128471_("Installed");
+            saved.standard = tag.m_128471_("Standard");
             return saved;
         }, Installation::new, "lockdown_b01_generator_mounts");
-        if (setup.installed) return;
-        int installed = 0;
-        for (BlockPos center : B01) {
-            if (place(level, center)) installed++;
+        if (!setup.installed) {
+            int installed = 0;
+            for (BlockPos center : B01) if (place(level, center)) installed++;
+            setup.installed = installed == B01.length;
+            setup.m_77762_();
+            System.getLogger("Lockdown").log(System.Logger.Level.INFO, "B-01 generators: " + installed + "/3");
         }
-        setup.installed = installed == B01.length;
-        setup.m_77762_();
-        System.getLogger("Lockdown").log(System.Logger.Level.INFO, "B-01 generators: " + installed + "/3");
+        if (!setup.standard) {
+            int installed = 0;
+            for (var mount : B01_STANDARD) if (place(level, mount.center(), mount.facing())) installed++;
+            setup.standard = installed == B01_STANDARD.size();
+            setup.m_77762_();
+            System.getLogger("Lockdown").log(System.Logger.Level.INFO, "B-01 standard extension: " + installed + "/5 generators");
+        }
     }
 
     private static boolean place(ServerLevel level, BlockPos center) {
@@ -155,6 +172,10 @@ final class GeneratorObjective {
         return true;
     }
 
+    static boolean running(ServerLevel level, BlockPos center) {
+        return level.m_8055_(center).m_61143_(Generator.POWERED);
+    }
+
     private static void power(ServerLevel level, BlockPos center, boolean powered) {
         BlockState state = level.m_8055_(center);
         if (!state.m_60713_(ChangedBlocks.GENERATOR.get())) return;
@@ -170,6 +191,10 @@ final class GeneratorObjective {
         BlockPos center = center(level, part);
         if (center == null) return false;
         if (!Lockdown.canWorkObjective(player) || level != player.m_20194_().m_129783_() || player.m_20161_()) return true;
+        if (!Lockdown.round(player).facility.grid(center)) {
+            player.m_5661_(Component.m_237113_("Генератор на резерве."), true);
+            return true;
+        }
         if (!valid(level, center)) {
             player.m_5661_(Component.m_237113_("Генератор повреждён."), true);
             return true;
@@ -275,6 +300,10 @@ final class GeneratorObjective {
             ServerPlayer player = server.m_6846_().m_11259_(entry.getKey());
             if (player == null || !Lockdown.canWorkObjective(player) || player.m_9236_() != level
                     || player.m_20161_() || !near(player, worker.center) || !valid(level, worker.center)) {
+                iterator.remove();
+                continue;
+            }
+            if (!Lockdown.round(player).facility.grid(worker.center)) {
                 iterator.remove();
                 continue;
             }

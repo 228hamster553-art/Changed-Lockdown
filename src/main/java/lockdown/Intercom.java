@@ -161,6 +161,11 @@ public final class Intercom implements VoicechatPlugin {
             wiring.m_77762_();
             return true;
         }
+        if (!Lockdown.round(player).facility.grid(pos)) {
+            clear(player);
+            hint(player, "Интерком обесточен");
+            return true;
+        }
         if (!mic) return true;
         if (player.m_5833_() || !player.m_6084_()) return true;
         var current = sessions.get(id);
@@ -172,7 +177,7 @@ public final class Intercom implements VoicechatPlugin {
         var arena = Lockdown.arena(player);
         long available = wiring.links.getOrDefault(arena.original(pos), Set.of()).stream()
                 .map(arena::at)
-                .filter(speaker -> level.m_8055_(speaker).m_60713_(SPEAKER.get()))
+                .filter(speaker -> Lockdown.round(player).facility.grid(speaker) && level.m_8055_(speaker).m_60713_(SPEAKER.get()))
                 .limit(MAX_SPEAKERS).count();
         if (available == 0) {
             hint(player, "Привяжите громкоговоритель к микрофону");
@@ -210,7 +215,8 @@ public final class Intercom implements VoicechatPlugin {
     }
 
     private static boolean active(ServerPlayer player, Session session) {
-        return nearMicrophone(player, session.level, session.microphone) && Lockdown.arena(player) == session.arena;
+        return nearMicrophone(player, session.level, session.microphone) && Lockdown.arena(player) == session.arena
+                && Lockdown.round(player).facility.grid(session.microphone);
     }
 
     private static boolean nearMicrophone(ServerPlayer player, ServerLevel level, BlockPos microphone) {
@@ -248,14 +254,16 @@ public final class Intercom implements VoicechatPlugin {
         byte[] audio = event.getPacket().getOpusEncodedData();
         var server = session.level.m_7654_();
         server.m_129946_(() -> {
-            if (sessions.get(id) != session || !active(server.m_6846_().m_11259_(id), session)) return;
+            var player = server.m_6846_().m_11259_(id);
+            if (sessions.get(id) != session || !active(player, session)) return;
+            var facility = Lockdown.round(player).facility;
             input.opusEncodedData(session.radio.process(api, audio));
             ServerLevel level = session.level;
             var voiceLevel = api.fromServerLevel(level);
             var linked = wiring(level).links.getOrDefault(session.arena.original(session.microphone), Set.of());
             for (BlockPos original : linked) {
                 BlockPos speaker = session.arena.at(original);
-                if (!level.m_46805_(speaker) || !level.m_8055_(speaker).m_60713_(SPEAKER.get())) continue;
+                if (!facility.grid(speaker) || !level.m_46805_(speaker) || !level.m_8055_(speaker).m_60713_(SPEAKER.get())) continue;
                 var pos = api.createPosition(speaker.m_123341_() + 0.5, speaker.m_123342_() + 0.5, speaker.m_123343_() + 0.5);
                 UUID channel = UUID.nameUUIDFromBytes((session.stream + "/" + speaker.m_121878_()).getBytes(StandardCharsets.UTF_8));
                 var packet = input.position(pos).distance(RANGE).channelId(channel).sender(id).build();

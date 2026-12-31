@@ -519,6 +519,7 @@ final class AccessControl extends SavedData {
                 Set<BlockPos> doors = get(serverLevel).readers.getOrDefault(arena.original(position), Set.of());
                 String message;
                 if (doors.isEmpty()) message = "Считыватель не привязан к дверям.";
+                else if (!Lockdown.round(serverPlayer).facility.grid(position)) message = "Считыватель обесточен.";
                 else if (!Lockdown.canUseReader(serverPlayer)) message = "Считыватель доступен в раунде.";
                 else if (!isCard(player.m_21120_(hand))) message = "Возьмите карту доступа в руку.";
                 else {
@@ -534,7 +535,8 @@ final class AccessControl extends SavedData {
                             denied++;
                             continue;
                         }
-                        if (setDoor(serverLevel, arena.at(door), open)) switched++;
+                        if (Lockdown.round(serverPlayer).facility.doorPowered(arena.at(door))
+                                && setDoor(serverLevel, arena.at(door), open)) switched++;
                     }
                     if (open && switched > 0 && card != null) {
                         RoundExtras.event(serverPlayer, "card_door");

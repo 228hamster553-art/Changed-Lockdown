@@ -41,6 +41,7 @@ final class ExitObjective {
             if (!lift(site.kind()) || !site.point().near(player, 3.5)) continue;
             var point = site.point();
             if (!clicked.equals(BlockPos.m_274561_(point.x(), point.y(), point.z()).m_7495_())) continue;
+            if (!Lockdown.round(player).facility.liftPower(clicked)) return reply(player, "Лифт обесточен.");
             var lift = lifts.computeIfAbsent(site, ignored -> new Lift());
             if (rules.standard() && (elapsed >= lift.arrival(rules.opensAt(site.kind()), rules) + rules.serviceWindow() || departed(site.kind()))) {
                 return reply(player, "Лифт уже ушёл.");
@@ -136,6 +137,9 @@ final class ExitObjective {
                 boolean near = site.point().near(player, Math.max(site.radius(), 4));
                 var progress = progress(player, site, rules, generators, objectives);
                 var status = ExitStatus.evaluate(kind, name, rules, elapsed, duration, near, progress);
+                if (lift(kind) && !Lockdown.round(player).facility.liftPower(site.point().block().m_7495_())) {
+                    status = noPower(status);
+                }
                 statuses.add(status);
                 if (canLeave && status.open() && site.contains(player)) {
                     departures.merge(site, 1, Integer::sum);
@@ -165,6 +169,22 @@ final class ExitObjective {
         }
     }
 
+    boolean signalReady(ServerPlayer player, BlockPos pos, Lockdown.Round round, int elapsed) {
+        for (var site : round.arena.exits(ArenaSetup.get(player.m_20194_()))) {
+            if (!site.point().block().m_7495_().equals(pos)) continue;
+            if (lift(site.kind()) && !round.facility.liftPower(pos)) return false;
+            var progress = progress(player, site, round.rules, round.generators.activeCount(), round.objectives);
+            return ExitStatus.evaluate(site.kind(), label(site.kind(), round.rules.standard()), round.rules,
+                    elapsed, round.duration, false, progress).open();
+        }
+        return false;
+    }
+
+    private static ExitStatus noPower(ExitStatus status) {
+        return new ExitStatus(status.name(), status.requirements(), status.near(),
+                status.opensIn(), status.closesIn(), "Нет питания");
+    }
+
     private ExitStatus.Progress progress(ServerPlayer player, ExitSite site, RoundRules rules, int generators,
                                          StandardObjectives objectives) {
         var kind = site.kind();
@@ -182,7 +202,7 @@ final class ExitObjective {
         return departures.keySet().stream().anyMatch(site -> site.kind() == kind);
     }
 
-    private static boolean lift(ExitSite.Kind kind) {
+    static boolean lift(ExitSite.Kind kind) {
         return kind == ExitSite.Kind.CARGO || kind == ExitSite.Kind.EMERGENCY;
     }
 

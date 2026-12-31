@@ -152,6 +152,7 @@ public final class LobbyClient {
             return;
         }
 
+        FacilityDisplay.tick(client);
         if (PlayerProgress.owner && PlayerProgress.mode == WorldStats.Mode.UNSET
                 && !(client.f_91080_ instanceof ProgressScreen)) {
             client.m_91152_(new ProgressScreen(client.f_91080_));

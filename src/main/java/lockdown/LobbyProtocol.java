@@ -10,7 +10,7 @@ final class LobbyProtocol {
 
     enum Action {
         CREATE, JOIN, LEAVE, TEAM, CLASS, RANDOM, DURATION, BAN, MODIFIER, START, CHAT, ABILITY, WATCH, EDIT, HUNTER_SKILL,
-        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE, MODE, VENT, VENT_CONFIG, READY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SELECT, MELODY_HIT, CLASS_SKILL, DISARM, BUY_CLASS, BUY_SKIN, SELECT_SKIN, SAVE_MODE, BUY_EXTRA, EQUIP_EXTRA, PRACTICE, EXTRAS_SYNC
+        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE, MODE, VENT, VENT_CONFIG, READY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SELECT, MELODY_HIT, CLASS_SKILL, DISARM, BUY_CLASS, BUY_SKIN, SELECT_SKIN, SAVE_MODE, BUY_EXTRA, EQUIP_EXTRA, PRACTICE, EXTRAS_SYNC, FACILITY
     }
 
     enum Team {
@@ -28,9 +28,12 @@ final class LobbyProtocol {
     }
 
     enum Modifier {
-        EXTRA_HEALTH("Выжившим +1 ХП"), FAST_ABILITIES("Быстрая перезарядка"), KNIVES("Ножи выжившим");
+        EXTRA_HEALTH("Выжившим +1 ХП"), FAST_ABILITIES("Быстрая перезарядка"), KNIVES("Ножи выжившим"),
+        ISOLATION("Аварийная изоляция"), SECTOR_OUTAGE("Отключение сектора"), BLACKOUT("Полный блэкаут");
 
         final String label;
+
+        boolean emergency() { return ordinal() >= ISOLATION.ordinal(); }
 
         Modifier(String label) {
             this.label = label;
@@ -205,7 +208,7 @@ final class LobbyProtocol {
         return List.copyOf(lines);
     }
 
-    private static int index(FriendlyByteBuf buffer, int limit) {
+    static int index(FriendlyByteBuf buffer, int limit) {
         int index = buffer.m_130242_();
         if (index < 0 || index >= limit) throw new IllegalArgumentException("Invalid lobby value");
         return index;

@@ -345,6 +345,7 @@ public final class Lockdown {
         RoundRules rules = RoundRules.FREE;
         boolean practice;
         ServerPlayer practiceTarget;
+        final FacilitySystems facility = new FacilitySystems();
         final DeviceGame devices = new DeviceGame();
         final StandardObjectives objectives = new StandardObjectives();
         final Set<ItemEntity> looseDrops = new HashSet<>();
@@ -1324,6 +1325,7 @@ public final class Lockdown {
         }
         round.phase = Phase.RUNNING;
         round.ticks = round.duration;
+        round.facility.start(server.m_129783_(), round);
         round.room.resetReady();
         for (UUID id : round.room.spectators()) {
             ServerPlayer viewer = find(server, id);
@@ -1454,6 +1456,7 @@ public final class Lockdown {
         round.objectives.reset(server.m_129783_());
         round.devices.reset(server);
         round.exits.reset();
+        round.facility.stop();
         round.arena.release(server.m_129783_());
         round.arena = ArenaInstance.BASE;
         for (ServerPlayer player : online(server)) {
@@ -1504,6 +1507,7 @@ public final class Lockdown {
             return;
         }
         round.hunt.lighting.stop(server.m_129783_());
+        round.facility.stop();
         round.phase = Phase.WRAP_UP;
         for (var entry : round.vitals.entrySet()) {
             if (entry.getValue().combat.melody == null) continue;
@@ -3192,6 +3196,7 @@ public final class Lockdown {
             conclude(server, round, round.escaped.isEmpty(), "Все пути эвакуации закрыты. ");
             return;
         }
+        round.facility.tick(elapsed);
         round.devices.tick(server);
         for (ServerPlayer player : online(server)) {
             if (waiting(player, round.vitals.get(player.m_20148_()))) {
@@ -3467,11 +3472,13 @@ public final class Lockdown {
         TrainingMap.install(event.getServer());
         var arena = ArenaSetup.get(event.getServer());
         var level = event.getServer().m_129783_();
+        FacilityWiring.get(level).recover(level);
         arena.installTrainingExits(level);
         arena.installStandardTraining(level);
         arena.installInfectionTraining(level);
         ArenaSetup.get(event.getServer()).removeLegacyStations(event.getServer().m_129783_());
         AccessControl.initialize(event.getServer());
+        arena.installB01ServiceLift(level);
         VentNetwork.install(level);
         AccessControl.closeDoors(event.getServer(), ArenaInstance.BASE);
         FloorLootSpawns.reset(event.getServer(), true, ArenaInstance.BASE);
@@ -3497,6 +3504,12 @@ public final class Lockdown {
         if (event.getHand() == InteractionHand.MAIN_HAND && editing(player) && MapTools.isTool(event.getItemStack())) {
             String message = MapTools.use(player, level, event.getHitVec());
             if (message != null) player.m_5661_(text(message), true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+            return;
+        }
+        var facility = round(player).facility;
+        if (!editing(player) && event.getHand() == InteractionHand.MAIN_HAND && facility.use(player, event.getPos())) {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             return;
@@ -3544,6 +3557,13 @@ public final class Lockdown {
             event.setCancellationResult(state.m_60734_().m_6227_(state, level, event.getPos(), player,
                     event.getHand(), event.getHitVec()));
             event.setCanceled(true);
+            return;
+        }
+        var door = AccessControl.anchor(state, event.getPos());
+        if (!editing(player) && door != null && !facility.doorPowered(door)) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+            if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, "Электродверь недоступна.");
             return;
         }
         if (editing(player)) {

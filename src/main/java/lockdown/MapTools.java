@@ -57,7 +57,8 @@ final class MapTools {
         MARKERS("markers", "Показать метки карты", "Зелёные — выжившие, красные — охотники, синие — лобби, жёлтые — выходы"),
         REMOVE_SURVIVOR("remove_survivor", "Удалить спавн выживших", SURVIVOR),
         REMOVE_HUNTER("remove_hunter", "Удалить спавн охотников", HUNTER),
-        REMOVE_EXIT("remove_exit", "Удалить выход", EXIT);
+        REMOVE_EXIT("remove_exit", "Удалить выход", EXIT),
+        POWER("power", "Распределение питания", "ПКМ: щиток → генератор → два устройства · Shift + ПКМ — сброс");
 
         final String id;
         final String label;
@@ -160,6 +161,7 @@ final class MapTools {
             case RUPTURE -> buildRupture(player, level, clicked, face);
             case READER -> AccessControl.get(level).placeOrLink(player, level, clicked, face);
             case ACCESS -> configureAccess(player, level, clicked);
+            case POWER -> FacilityWiring.get(level).edit(player, level, clicked);
             case MICROPHONE -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_MICROPHONE.get()));
             case SPEAKER -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_SPEAKER.get()));
             case VENT -> VentNetwork.get(level).edit(player, level, clicked);

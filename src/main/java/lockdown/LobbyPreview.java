@@ -87,6 +87,7 @@ final class LobbyPreview {
 
     private void drawModel(GuiGraphics g, LivingEntity entity, int x, int y, int size, float yaw, float pitch) {
         if (entity == null) return;
+        yaw += 180;
         entity.f_20883_ = entity.f_20884_ = entity.f_20885_ = entity.f_20886_ = yaw;
         entity.m_146922_(yaw);
         entity.m_146926_(pitch);

@@ -320,6 +320,7 @@ public final class RoundHud {
             return;
         }
 
+        FacilityDisplay.render(client, graphics, width, height);
         int closest = HealthSync.clientHunter().closest();
         boolean showGenerators = profile.generators() >= 0 && health.maximum() > 0;
         int statusY = MARGIN + (profile.seconds() >= 0 ? 17 : 0)

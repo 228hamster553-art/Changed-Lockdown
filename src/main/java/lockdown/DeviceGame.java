@@ -268,6 +268,9 @@ final class DeviceGame {
 
     private static boolean valid(ServerPlayer player, Session session) {
         if (session.kind == Kind.CABLES ? !Lockdown.canSabotage(player) : !Lockdown.canWorkObjective(player)) return false;
+        var facility = Lockdown.round(player).facility;
+        if ((session.kind == Kind.LIFT || session.kind == Kind.CABLES) && !facility.liftPower(session.pos)
+                || session.kind == Kind.PANEL && !facility.grid(session.pos)) return false;
         return !player.m_20161_() && player.m_20238_(Vec3.m_82512_(session.pos)) <= 16
                 && player.m_9236_().m_46467_() - session.lastInput <= 20;
     }

@@ -242,6 +242,10 @@ final class LobbyRoom {
             return;
         }
         if (Lockdown.editing(player)) return;
+        if (action == Action.FACILITY) {
+            Lockdown.round(player).facility.input(player, value, request.message());
+            return;
+        }
         if (action == Action.DEVICE) {
             Lockdown.deviceInput(player, request.message(), value);
             return;
@@ -387,7 +391,7 @@ final class LobbyRoom {
             if (rules.standard()) {
                 minutes = rules.minutes();
                 banned.clear();
-                modifiers.clear();
+                modifiers.removeIf(modifier -> !modifier.emergency());
             }
             for (var member : members.values()) {
                 if (member.hunter != null && !rules.allows(member.hunter)) member.hunter = null;
@@ -417,8 +421,9 @@ final class LobbyRoom {
                     if (member.hunter == role) member.hunter = null;
                 }
             }
-        } else if (action == Action.MODIFIER && !rules.standard() && value >= 0 && value < Modifier.values().length) {
+        } else if (action == Action.MODIFIER && value >= 0 && value < Modifier.values().length) {
             var modifier = Modifier.values()[value];
+            if (modifier.emergency() ? !FacilitySystems.supported(rules) : rules.standard()) return;
             if (!modifiers.remove(modifier)) modifiers.add(modifier);
         } else {
             return;

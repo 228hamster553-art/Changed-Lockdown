@@ -137,6 +137,8 @@ final class StandardObjectives {
             }
         } else if (!rules.standard()) {
             message(player, "Объект доступен в стандартном режиме.");
+        } else if (panel && !Lockdown.round(player).facility.grid(pos)) {
+            message(player, "Щиток обесточен.");
         } else if (fissure) {
             if (pouredAt >= 0) message(player, "Реагент залит. Разлом откроется на " + rules.opensAt(ExitSite.Kind.RUPTURE) / RoundRules.MINUTE + "-й минуте.");
             else if (elapsed > rules.pouringDeadline()) message(player, "Поздно заливать реагент.");

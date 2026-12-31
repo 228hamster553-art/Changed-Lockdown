@@ -341,7 +341,7 @@ final class LobbyScreen extends Screen {
             case GAME, PUBLIC, SAVED -> 144;
             case CREATE -> 153;
             case CLASSES -> classGridEnd() + ROW + 4;
-            case RULES -> CLASS_GRID_TOP + (state.rules().standard() ? 4 : 7) * ROW + 3;
+            case RULES -> CLASS_GRID_TOP + (FacilitySystems.supported(state.rules()) ? 6 : state.rules().standard() ? 4 : 7) * ROW + 3;
             case BANS -> classGridEnd() + ROW + 4;
             case TIMES -> 144;
             case SHOP -> 184;
@@ -606,7 +606,10 @@ final class LobbyScreen extends Screen {
             x += teamWidth + GAP;
         }
         button(left, content + 42, half(), "Выбрать класс", true, false, () -> navigate(Page.CLASSES));
-        button(left, content + 61, half(), "Правила раунда", true, false, () -> navigate(Page.RULES));
+        long emergencies = java.util.Arrays.stream(FacilitySystems.Emergency.values())
+                .filter(event -> state.enabled(event.modifier)).count();
+        String rulesLabel = FacilitySystems.supported(state.rules()) ? "Правила · аварии " + emergencies : "Правила раунда";
+        button(left, content + 61, half(), rulesLabel, true, false, () -> navigate(Page.RULES));
         String own = ownName();
         boolean ready = state.ready().contains(own);
         String readiness = ready ? "Снять готовность" : state.spectators().contains(own) ? "В игру" : "Готов";
@@ -887,8 +890,17 @@ final class LobbyScreen extends Screen {
             button(second(), y + mode.ordinal() * ROW, half(), mode.label, changesRules(), state.rules().mode() == mode,
                     () -> send(Action.MODE, mode.ordinal()));
         }
+        if (FacilitySystems.supported(state.rules())) {
+            for (var event : FacilitySystems.Emergency.values()) {
+                var modifier = event.modifier;
+                button(left, y + (event.ordinal() + 3) * ROW, half(),
+                        (state.enabled(modifier) ? "✓ " : "□ ") + event.label, changesRules(), state.enabled(modifier),
+                        () -> send(Action.MODIFIER, modifier.ordinal()));
+            }
+        }
         if (state.rules().standard()) return;
         for (Modifier modifier : Modifier.values()) {
+            if (modifier.emergency()) continue;
             button(left, y + (modifier.ordinal() + 4) * ROW, half(),
                     (state.enabled(modifier) ? "✓ " : "") + modifier.label, changesRules() && !state.rules().standard(), state.enabled(modifier),
                     () -> send(Action.MODIFIER, modifier.ordinal()));
@@ -1356,13 +1368,7 @@ final class LobbyScreen extends Screen {
         pose.m_85849_();
         if (opening < 1) graphics.m_280618_();
         if (!chatExpanded && page == Page.PROFILE) motion.stats(graphics, second(), statsY, half(), 13, 14);
-        if (page == Page.GAME && content >= 158 && state.joined()) {
-            var role = teamRole(state.team());
-            if (role != null && !state.stats().extras().selected("POSE:" + role.id()).isEmpty()) {
-                String form = role.hunter ? HunterSkins.form(role, state.stats(), role.defaultForm()) : "";
-                preview.dossier(graphics, role, form, right - 25, content - 66, 22, 0, true);
-            }
-        }
+
         if (!chatExpanded) {
             float progress = motion.pageProgress(content, content);
             pose.m_85836_();
@@ -1543,6 +1549,7 @@ final class LobbyScreen extends Screen {
                 if (state.rules().standard()) {
                     line(graphics, state.rules().infection() ? "Общий спавн" : "Задержка · " + state.rules().hunterDelay() + " с",
                             left, y + 2, half(), MUTED);
+                    if (FacilitySystems.supported(state.rules())) line(graphics, "Аварии", left, y + 2 * ROW + 2, half(), LIGHT);
                     if (state.rules().mode() == RoundRules.Mode.PLUS) {
                         line(graphics, "Таймеры ×2 · ОА ×1,5", left, y + ROW + 2, half(), MUTED);
                     }
@@ -1563,7 +1570,7 @@ final class LobbyScreen extends Screen {
                     int modelTop = content + 63;
                     int size = Math.min(32, Math.max(9, (modelY - modelTop) / 3));
                     graphics.m_280588_(second() + 2, modelTop, right - 2, modelY + 2);
-                    preview.dossier(graphics, shopRole, form, second() + half() / 2, modelY, size, 180 + skinYaw,
+                    preview.dossier(graphics, shopRole, form, second() + half() / 2, modelY, size, skinYaw,
                             !state.stats().extras().selected("POSE:" + shopRole.id()).isEmpty());
                     graphics.m_280618_();
                     line(graphics, "ЛКМ · вращать", second() + 6, classPreviewBottom() - 11, half() - 12, MUTED);
@@ -1648,9 +1655,15 @@ final class LobbyScreen extends Screen {
                 preview.select(teamRole(target), target == state.team());
             }
             var role = teamRole(target);
-            int size = Math.min(36, (content - 16) / 2);
-            if (role != null && size > 12) {
-                preview.portrait(graphics, role, second() + half() / 2, content - 44, size, false, false);
+            int modelTop = content + 46 + rows * 12;
+            int modelBottom = bottom - 25;
+            int size = Math.min(20, (modelBottom - modelTop) / 3);
+            if (role != null && size >= 9) {
+                graphics.m_280588_(second() + 2, modelTop, right - 2, modelBottom);
+                String form = role.hunter ? HunterSkins.form(role, state.stats(), role.defaultForm()) : "";
+                preview.dossier(graphics, role, form, right - 24, modelBottom, size, 0,
+                        !state.stats().extras().selected("POSE:" + role.id()).isEmpty());
+                graphics.m_280618_();
             }
         }
     }

@@ -24,7 +24,7 @@ record DoorPassage(ServerLevel level, BlockPos door, BlockState state, Vec3 orig
         if (hit.m_6662_() != HitResult.Type.BLOCK) return null;
         BlockPos door = hit.m_82425_().m_7949_();
         BlockState state = level.m_8055_(door);
-        if (!closed(level, door, state)) return null;
+        if (!closed(level, door, state) || !Lockdown.round(hunter).facility.doorAllowed(AccessControl.anchor(state, door))) return null;
         Direction axis = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
         Vec3 origin = hunter.m_20182_();
         double side = origin.m_82546_(Vec3.m_82512_(door)).m_82526_(Vec3.m_82528_(axis.m_122436_()));
@@ -41,7 +41,8 @@ record DoorPassage(ServerLevel level, BlockPos door, BlockState state, Vec3 orig
 
     boolean valid(ServerPlayer hunter) {
         return hunter.m_9236_() == level && hunter.m_20182_().m_82557_(origin) <= 0.75 * 0.75
-                && level.m_8055_(door) == state && closed(level, door, state);
+                && level.m_8055_(door) == state && closed(level, door, state)
+                && Lockdown.round(hunter).facility.doorAllowed(AccessControl.anchor(state, door));
     }
 
     boolean cross(ServerPlayer hunter) {

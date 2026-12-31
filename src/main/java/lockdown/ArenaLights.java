@@ -16,7 +16,8 @@ public final class ArenaLights {
     private static final Map<LevelLightEngine, Set<Area>> DARK = new WeakHashMap<>();
     private static volatile boolean active;
 
-    record Area(BlockPos min, BlockPos max) {
+    record Area(BlockPos min, BlockPos max, boolean facility) {
+        Area(BlockPos min, BlockPos max) { this(min, max, false); }
         boolean contains(BlockPos pos) {
             return pos.m_123341_() >= min.m_123341_() && pos.m_123341_() <= max.m_123341_()
                     && pos.m_123342_() >= min.m_123342_() && pos.m_123342_() <= max.m_123342_()
@@ -28,11 +29,12 @@ public final class ArenaLights {
         void write(FriendlyByteBuf buffer) {
             buffer.m_130064_(area.min);
             buffer.m_130064_(area.max);
+            buffer.writeBoolean(area.facility);
             buffer.writeBoolean(off);
         }
 
         static Change read(FriendlyByteBuf buffer) {
-            return new Change(new Area(buffer.m_130135_(), buffer.m_130135_()), buffer.readBoolean());
+            return new Change(new Area(buffer.m_130135_(), buffer.m_130135_(), buffer.readBoolean()), buffer.readBoolean());
         }
     }
 

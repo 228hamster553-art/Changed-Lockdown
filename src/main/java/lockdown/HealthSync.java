@@ -19,7 +19,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.util.FakePlayer;
 
 public final class HealthSync {
-    static final String VERSION = "67";
+    static final String VERSION = "68";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("lockdown", "round_health"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -54,6 +54,10 @@ public final class HealthSync {
     private HealthSync() {}
 
     static void register() {
+        clientPacket(31, FacilitySystems.Hud.class, FacilitySystems.Hud::write, FacilitySystems.Hud::read, FacilityDisplay::update);
+        clientPacket(32, FacilitySystems.Menu.class, FacilitySystems.Menu::write, FacilitySystems.Menu::read, FacilityDisplay::menu);
+        clientPacket(33, FacilityAnnouncement.class, (packet, buffer) -> buffer.m_130070_(packet.text()),
+                buffer -> new FacilityAnnouncement(buffer.m_130136_(160)), packet -> FacilityDisplay.announcement(packet.text()));
         clientPacket(30, MatchTicket.class, MatchTicket::write, MatchTicket::read, MatchReturn::received);
         clientPacket(28, ProgressSync.Update.class, ProgressSync.Update::write, ProgressSync.Update::read, PlayerProgress::receive);
         CHANNEL.registerMessage(29, ProgressSync.Reply.class, ProgressSync.Reply::write,
@@ -141,6 +145,12 @@ public final class HealthSync {
         if (player instanceof FakePlayer) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
     }
+
+    private record FacilityAnnouncement(String text) {}
+
+    static void facilityHud(ServerPlayer player, FacilitySystems.Hud hud) { send(player, hud); }
+    static void facilityMenu(ServerPlayer player, FacilitySystems.Menu menu) { send(player, menu); }
+    static void facilityAnnouncement(ServerPlayer player, String text) { send(player, new FacilityAnnouncement(text)); }
 
     static void stimAnimation(ServerPlayer player, StimInjection.Animation animation, net.minecraft.world.InteractionHand hand) {
         stimAnimation(player, animation, hand, false, false);
@@ -432,6 +442,7 @@ public final class HealthSync {
     }
 
     static void clearClient() {
+        FacilityDisplay.clear();
         BloodTrailRenderer.clear();
         TrapRenderer.receive(null);
         MelodyClient.clear();

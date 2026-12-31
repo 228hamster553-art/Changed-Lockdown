@@ -32,8 +32,10 @@ final class ArenaInstance {
         if (width > 1024 || depth > 1024 || height > 384 || width * depth * height > 8000000) return null;
         int offset = slot * SPACING;
         var parts = new ArrayList<Part>();
+        var snapshot = FacilityWiring.get(level).arenaSnapshot();
         for (BlockPos source : BlockPos.m_121940_(min, max)) {
-            var state = level.m_8055_(source);
+            var state = snapshot.get(source);
+            if (state == null) state = level.m_8055_(source);
             if (state.m_60795_()) continue;
             var target = source.m_7918_(offset, 0, 0);
             if (!level.m_6857_().m_61937_(target) || !level.m_8055_(target).m_60795_()) return null;
