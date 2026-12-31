@@ -23,10 +23,11 @@ abstract class ReaderDoorSensorMixin {
     @Inject(method = "serverTick", at = @At("HEAD"), cancellable = true)
     private static void lockdown$skipProximity(Level level, BlockPos position, BlockState state,
             LabDoorOpenerEntity opener, CallbackInfo callback) {
+        if (!(level instanceof ServerLevel server) || !(state.m_60734_() instanceof OpenableDoor door)
+                || !Lockdown.readerControlsDoor(level, position)) return;
+        callback.cancel();
         var sensor = (ReaderDoorSensorMixin) (Object) opener;
-        if (level instanceof ServerLevel server && state.m_60734_() instanceof OpenableDoor door
-                && Lockdown.redstoneAutomatedDoor(server, position)) {
-            callback.cancel();
+        if (Lockdown.redstoneAutomatedDoor(server, position)) {
             if (!door.isOpen(state, level, position) && Lockdown.redstoneDoorPowered(server, position)
                     && !level.m_6443_(ServerPlayer.class, door.getDetectionSize(state, level, position),
                             player -> player.m_6084_() && !player.m_5833_()
@@ -37,9 +38,7 @@ abstract class ReaderDoorSensorMixin {
             }
             return;
         }
-        if (!Lockdown.readerControlsDoor(level, position)) return;
-        callback.cancel();
-        if (Lockdown.publicKeypadDoor(level, position) && state.m_60734_() instanceof OpenableDoor door) {
+        if (Lockdown.publicKeypadDoor(level, position)) {
             sensor.lockdown$closeWhenClear(level, position, state, door);
         }
     }

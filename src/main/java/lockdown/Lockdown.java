@@ -649,7 +649,7 @@ public final class Lockdown {
     public static boolean canTriggerRedstoneDoor(ServerLevel level, BlockPos anchor, ServerPlayer player) {
         var round = round(player);
         return round.arena == arena(level, anchor) && round.facility.doorPowered(anchor)
-                && AccessControl.get(level).approachAllowed(round.arena, anchor, player);
+                && AccessControl.get(level).unlocked(anchor);
     }
 
     public static boolean redstoneDoorPowered(ServerLevel level, BlockPos anchor) {
@@ -3673,8 +3673,7 @@ public final class Lockdown {
             if (event.getHand() == InteractionHand.MAIN_HAND) {
                 boolean publicDoor = access.publicDoor(level, event.getPos());
                 String hint = publicDoor ? "Нажмите ПКМ по кейпаду." : "Откройте дверь картой через считыватель.";
-                if (access.redstoneDoor(level, door)) hint = publicDoor ? "ПКМ по кейпаду. Редстоун включает автоматику."
-                        : "Подойдите с подходящей картой или приложите её к считывателю.";
+                if (access.unlocked(door)) hint = "Дверь разблокирована.";
                 tell(player, hint);
             }
         }

@@ -74,6 +74,8 @@ final class AccessControl extends SavedData {
     private final Map<BlockPos, Set<AccessZone>> requiredZones = new HashMap<>();
     private final Set<BlockPos> publicDoors = new LinkedHashSet<>();
     private final Set<BlockPos> redstoneDoors = new LinkedHashSet<>();
+    // Runtime positions include the arena offset. Never persist an unlock across rounds.
+    private final Set<BlockPos> unlockedDoors = new LinkedHashSet<>();
     private final Map<UUID, BlockPos> selectedReaders = new HashMap<>();
     private final Set<BlockPos> legacyCaches = new LinkedHashSet<>();
     private boolean b01Installed;
@@ -332,6 +334,7 @@ final class AccessControl extends SavedData {
         if (add) {
             if (doors.contains(anchor)) return "Эта дверь уже привязана.";
             doors.add(anchor);
+            unlockedDoors.remove(anchor);
             setDoor(level, anchor, false);
         } else {
             if (!doors.remove(anchor)) {
@@ -349,6 +352,8 @@ final class AccessControl extends SavedData {
         BlockPos door = anchor(level.m_8055_(position), position);
         if (door == null || !isLockedDoor(level, position)) return null;
         requiredZones.put(door, new LinkedHashSet<>(Set.of(zone)));
+        unlockedDoors.remove(door);
+        setDoor(level, door, false);
         m_77762_();
         return "Доступ к двери: " + zone.label + ".";
     }
@@ -429,16 +434,8 @@ final class AccessControl extends SavedData {
         return level.m_277185_(anchor.m_7495_(), Direction.DOWN) > 0;
     }
 
-    boolean approachAllowed(ArenaInstance arena, BlockPos anchor, ServerPlayer player) {
-        BlockPos original = arena.original(anchor);
-        if (publicDoor(original)) return true;
-        if (!Lockdown.canUseReader(player)) return false;
-        Set<AccessZone> keys = requiredZones.getOrDefault(original, Set.of());
-        for (var hand : InteractionHand.values()) {
-            ItemStack stack = player.m_21120_(hand);
-            if (isCard(stack) && (keys.isEmpty() || keys.contains(RoundItems.accessZone(stack)))) return true;
-        }
-        return false;
+    boolean unlocked(BlockPos anchor) {
+        return unlockedDoors.contains(anchor);
     }
 
     Set<AccessZone> linkedZones(ServerLevel level, ArenaInstance arena) {
@@ -472,7 +469,11 @@ final class AccessControl extends SavedData {
             AccessControl access = get(level);
             Set<BlockPos> doors = new LinkedHashSet<>();
             access.readers.values().forEach(doors::addAll);
-            for (BlockPos door : doors) setDoor(level, arena.at(door), false);
+            for (BlockPos door : doors) {
+                BlockPos anchor = arena.at(door);
+                access.unlockedDoors.remove(anchor);
+                setDoor(level, anchor, false);
+            }
         }
     }
 
@@ -497,6 +498,10 @@ final class AccessControl extends SavedData {
     static boolean setDoor(ServerLevel level, BlockPos position, boolean open) {
         BlockState state = level.m_8055_(position);
         if (!(state.m_60734_() instanceof OpenableDoor door)) return false;
+        if (open) {
+            var access = get(level);
+            if (access.isLockedDoor(level, position) && !access.unlocked(anchor(state, position))) return false;
+        }
         if (door.isOpen(state, level, position) == open) return true;
         if (open) return door.openDoor(state, level, position);
         return door.closeDoor(state, level, position);
@@ -587,9 +592,19 @@ final class AccessControl extends SavedData {
                     AccessZone card = RoundItems.accessZone(player.m_21120_(hand));
                     Set<AccessZone> allowed = new LinkedHashSet<>();
                     int switched = 0;
+                    int alreadyUnlocked = 0;
                     int switchedWithCard = 0;
                     int denied = 0;
                     for (BlockPos door : doors) {
+                        BlockPos target = arena.at(door);
+                        if (access.unlocked(target)) {
+                            if (open && access.redstoneDoors.contains(door) && !redstonePowered(serverLevel, target)
+                                    && Lockdown.round(serverPlayer).facility.doorPowered(target)) {
+                                setDoor(serverLevel, target, true);
+                            }
+                            alreadyUnlocked++;
+                            continue;
+                        }
                         boolean publicDoor = access.publicDoor(door);
                         if (publicDoor ? !canUsePublic : !canUseCard || !hasCard) continue;
                         Set<AccessZone> keys = access.requiredZones.getOrDefault(door, Set.of());
@@ -598,10 +613,13 @@ final class AccessControl extends SavedData {
                             denied++;
                             continue;
                         }
-                        if (Lockdown.round(serverPlayer).facility.doorPowered(arena.at(door))
-                                && setDoor(serverLevel, arena.at(door), open)) {
+                        if (!Lockdown.round(serverPlayer).facility.doorPowered(target)) continue;
+                        if (open) access.unlockedDoors.add(target);
+                        if (setDoor(serverLevel, target, open)) {
                             switched++;
                             if (!publicDoor) switchedWithCard++;
+                        } else if (open) {
+                            access.unlockedDoors.remove(target);
                         }
                     }
                     if (open && switchedWithCard > 0 && card != null) {
@@ -612,8 +630,9 @@ final class AccessControl extends SavedData {
                             RoundExtras.event(serverPlayer.m_20194_(), round, serverPlayer.m_20148_(), "zone_cards", card.name());
                     }
                     message = switched > 0
-                            ? (open ? "Открыто дверей: " : "Закрыто дверей: ") + switched + "."
-                            : denied > 0 ? "Нужна карта: " + String.join(", ", allowed.stream().map(zone -> zone.label).toList()) : "Двери не переключились.";
+                            ? (open ? "Разблокировано дверей: " : "Закрыто дверей: ") + switched + "."
+                            : denied > 0 ? "Нужна карта: " + String.join(", ", allowed.stream().map(zone -> zone.label).toList())
+                            : alreadyUnlocked > 0 ? "Дверь уже разблокирована." : "Двери не переключились.";
                 }
                 serverPlayer.m_5661_(Component.m_237113_(message), true);
             }
