@@ -38,7 +38,7 @@ final class ArenaSetup extends SavedData {
 
     private ArenaSetup() {}
 
-    private ArenaSetup(CompoundTag tag) {
+    ArenaSetup(CompoundTag tag) {
         b01Crates = tag.m_128471_("B01Crates");
         training = tag.m_128471_("Training");
         newTrainingLayout = tag.m_128471_("NewTrainingLayout");
@@ -187,6 +187,8 @@ final class ArenaSetup extends SavedData {
     }
 
     BlockPos[] bounds(ServerLevel level) {
+        var mapped = MapLayout.get(level).arena;
+        if (mapped != null) return mapped.limits();
         if (newTrainingLayout) return new BlockPos[]{new BlockPos(0, 64, 0), TrainingMap.MAX};
         if (training) return new BlockPos[]{new BlockPos(0, 64, 0), new BlockPos(58, 70, 40)};
         if (AccessControl.get(level).isB01()) return new BlockPos[]{new BlockPos(0, 60, 0), new BlockPos(220, 110, 150)};
@@ -217,7 +219,7 @@ final class ArenaSetup extends SavedData {
     }
 
     void installB01ServiceLift(ServerLevel level) {
-        if (!AccessControl.get(level).isB01()) return;
+        if (!AccessControl.get(level).isB01() || MapLayout.get(level).arena != null) return;
         if (!b01Crates) {
             for (var pos : List.of(new BlockPos(52, 101, 47), new BlockPos(101, 92, 44),
                     new BlockPos(164, 83, 140), new BlockPos(20, 92, 49), new BlockPos(148, 74, 45),

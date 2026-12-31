@@ -112,7 +112,7 @@ final class FacilitySystems {
     private static final List<BlockPos> GUIDES = List.of(new BlockPos(35, 101, 44), new BlockPos(46, 101, 44),
             new BlockPos(60, 101, 44), new BlockPos(80, 101, 54), new BlockPos(85, 101, 54),
             new BlockPos(18, 92, 48), new BlockPos(166, 83, 145), new BlockPos(22, 74, 134));
-    private record Terminal(String zone, BlockPos task, BlockPos exit) {}
+    private record Terminal(String zone, List<BlockPos> tasks, List<BlockPos> exits) {}
     private record RadioKey(String zone, Signal signal) {}
     private record RadioSignal(Marker marker, int expires) {}
     private record Selection(int token, BlockPos pos, int expires) {}
@@ -158,12 +158,34 @@ final class FacilitySystems {
     private final Map<RadioKey, RadioSignal> signals = new LinkedHashMap<>();
     private final Map<UUID, Hud> sent = new HashMap<>();
     private final List<BlockPos> connector = new ArrayList<>();
-    private final java.util.Set<UUID> crossed = new java.util.HashSet<>();
+    private static final class Grate {
+        final BlockPos entry, exit;
+        final double dx, dz;
+        final java.util.Set<UUID> crossed = new java.util.HashSet<>();
+        boolean open, spent;
+
+        Grate(BlockPos entry, BlockPos exit) {
+            this.entry = entry;
+            this.exit = exit;
+            double x = exit.m_123341_() - entry.m_123341_(), z = exit.m_123343_() - entry.m_123343_();
+            double length = Math.max(1, Math.hypot(x, z));
+            dx = x / length;
+            dz = z / length;
+        }
+
+        double side(ServerPlayer player) {
+            return (player.m_20185_() - entry.m_123341_() - .5) * dx
+                    + (player.m_20189_() - entry.m_123343_() - .5) * dz;
+        }
+    }
+
+    private final Map<BlockPos, Grate> grates = new LinkedHashMap<>();
+    private String sectorName = SECTOR_NAME, isolationName = "Складской коридор";
     private ServerLevel level;
     private Lockdown.Round round;
     private ArenaLights.Area sector, whole, dark;
-    private BlockPos isolation, grate, panel;
-    private boolean grateOpen, grateSpent, isolationClosed, isolationWasOpen;
+    private BlockPos isolation, panel;
+    private boolean isolationClosed, isolationWasOpen;
     private Emergency emergency;
     private int warningAt = -1;
     private int starts = -1;
@@ -181,7 +203,7 @@ final class FacilitySystems {
         starts = -1;
         var arena = round.arena;
         var wiring = FacilityWiring.get(level).circuits();
-        if (AccessControl.get(level).isB01()) {
+        if (AccessControl.get(level).isB01() && MapLayout.get(level).arena == null) {
             sector = new ArenaLights.Area(arena.at(SECTOR_MIN), arena.at(SECTOR_MAX), true);
             var bounds = ArenaSetup.get(level.m_7654_()).bounds(level);
             whole = new ArenaLights.Area(arena.at(bounds[0]), arena.at(bounds[1]), true);
@@ -204,14 +226,15 @@ final class FacilitySystems {
 
             var opening = arena.at(GRATE);
             if (solidWall(opening)) {
-                grate = opening;
-                fixture(grate, block("iron_bars"));
+                grates.put(opening, new Grate(opening, opening.m_7918_(1, 0, 0)));
+                fixture(opening, block("iron_bars"));
             }
             terminal(arena.at(new BlockPos(53, 102, 50)), Direction.WEST, "Склады", generator, lift);
             terminal(arena.at(new BlockPos(111, 93, 44)), Direction.WEST, "Исследовательское крыло", generator, lift);
             terminal(arena.at(new BlockPos(164, 84, 139)), Direction.EAST, "Отгрузка",
                     arena.at(new BlockPos(90, 84, 48)), arena.at(new BlockPos(166, 82, 150)));
         }
+        applyLayout(MapLayout.get(level), arena);
         if (arena == ArenaInstance.BASE) FacilityWiring.get(level).remember(level, original);
         fixtures.forEach((pos, state) -> level.m_7731_(pos, state, 3));
         fixtures.clear();
@@ -242,7 +265,7 @@ final class FacilitySystems {
     private List<Emergency> eligible() {
         var available = new ArrayList<Emergency>();
         if (isolation != null && isDoor(level, isolation)) available.add(Emergency.ISOLATION);
-        if (panel != null && !level.m_8055_(panel).m_60795_()) available.add(Emergency.SECTOR);
+        if (sector != null && panel != null && !level.m_8055_(panel).m_60795_()) available.add(Emergency.SECTOR);
         if (terminals.keySet().stream().anyMatch(pos -> !level.m_8055_(pos).m_60795_())) available.add(Emergency.BLACKOUT);
         available.removeIf(event -> !round.modifiers.contains(event.modifier));
         return available;
@@ -270,7 +293,82 @@ final class FacilitySystems {
     }
 
     private void terminal(BlockPos pos, Direction facing, String zone, BlockPos task, BlockPos exit) {
-        if (installTerminal(pos, facing)) terminals.put(pos, new Terminal(zone, task, exit));
+        if (installTerminal(pos, facing)) terminals.put(pos, new Terminal(zone, List.of(task), List.of(exit)));
+    }
+
+    private void applyLayout(MapLayout layout, ArenaInstance arena) {
+        if (layout.arena == null) return;
+        var black = layout.emergencies.getOrDefault("BLACKOUT", layout.arena);
+        whole = area(arena, black);
+        var sectorBox = layout.emergencies.get("SECTOR");
+        if (sectorBox != null) {
+            sector = area(arena, sectorBox);
+            sectorName = zoneName(layout, sectorBox.min(), "Выбранный сектор");
+        }
+        var isolationBox = layout.emergencies.get("ISOLATION");
+        if (isolationBox != null) isolationName = zoneName(layout, isolationBox.min(), "Коридор изоляции");
+
+        layout.links.forEach((source, links) -> {
+            if (!layout.arena.contains(source)) return;
+            var at = arena.at(source);
+            var targets = new java.util.EnumMap<MapLayout.LinkKind, List<BlockPos>>(MapLayout.LinkKind.class);
+            for (var link : links) {
+                try {
+                    var kind = MapLayout.LinkKind.valueOf(link.kind());
+                    targets.computeIfAbsent(kind, key -> new ArrayList<>()).add(arena.at(link.target()));
+                } catch (IllegalArgumentException ignored) { }
+            }
+            var wire = targets.getOrDefault(MapLayout.LinkKind.POWER, List.of());
+            if (wire.size() == 3 && validGenerator(wire.get(0)) && consumer(level, wire.get(1), arena) != null
+                    && consumer(level, wire.get(2), arena) != null && !level.m_8055_(at).m_60795_()
+                    && circuits.values().stream().noneMatch(circuit -> circuit.generator.equals(wire.get(0)))) {
+                circuits.put(at, new Circuit(wire.get(0), wire.get(1), wire.get(2)));
+            }
+            var radio = targets.get(MapLayout.LinkKind.TERMINAL);
+            if (radio != null && !level.m_8055_(at).m_60795_()) {
+                var tasks = radio.stream().filter(this::isTask).toList();
+                var exits = radio.stream().filter(p -> MapLayout.sourceExit(level, arena.original(p)) != null).toList();
+                terminals.put(at, new Terminal(zoneName(layout, source, shortPos(source)), tasks, exits));
+            }
+            var bypass = targets.get(MapLayout.LinkKind.GRATE);
+            if (bypass != null && !bypass.isEmpty() && !level.m_8055_(at).m_60795_()
+                    && level.m_7702_(at) == null && !at.equals(bypass.get(0))) {
+                original.putIfAbsent(at, level.m_8055_(at));
+                grates.put(at, new Grate(at, bypass.get(0)));
+            }
+            for (var door : targets.getOrDefault(MapLayout.LinkKind.ISOLATION, List.of())) {
+                if (isDoor(level, door) && (isolationBox == null || isolationBox.contains(arena.original(door)))) {
+                    isolation = door;
+                    break;
+                }
+            }
+            if (sectorBox != null) {
+                for (var candidate : targets.getOrDefault(MapLayout.LinkKind.SECTOR, List.of())) {
+                    if (sector.contains(candidate) && !level.m_8055_(candidate).m_60795_()) {
+                        panel = candidate;
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    private boolean isTask(BlockPos pos) {
+        var state = level.m_8055_(pos);
+        return validGenerator(pos) || state.m_60713_(StandardObjectives.PUMP.get()) || state.m_60713_(StandardObjectives.PANEL.get());
+    }
+
+    private static ArenaLights.Area area(ArenaInstance arena, MapLayout.Box box) {
+        return new ArenaLights.Area(arena.at(box.min()), arena.at(box.max()), true);
+    }
+
+    private static String zoneName(MapLayout layout, BlockPos pos, String fallback) {
+        return layout.zones.stream().filter(zone -> zone.boxes().stream().anyMatch(box -> box.contains(pos)))
+                .map(MapLayout.Zone::name).findFirst().orElse(fallback);
+    }
+
+    private static String shortPos(BlockPos pos) {
+        return pos.m_123341_() + "/" + pos.m_123342_() + "/" + pos.m_123343_();
     }
 
     private void fixture(BlockPos pos, BlockState state) {
@@ -343,12 +441,13 @@ final class FacilitySystems {
     boolean use(ServerPlayer player, BlockPos pos) {
         if (level == null || player.m_9236_() != level) return false;
         var circuit = circuits.get(pos);
-        if (!pos.equals(grate) && !pos.equals(panel) && circuit == null && !terminals.containsKey(pos)) return false;
+        var grate = grates.get(pos);
+        if (grate == null && !pos.equals(panel) && circuit == null && !terminals.containsKey(pos)) return false;
         if (!valid(player, pos)) return true;
-        if (pos.equals(grate)) {
-            if (grateSpent) tell(player, "Заслонка закрыта до конца раунда.");
-            else if (!grateOpen && player.m_20185_() < grate.m_123341_()) {
-                workers.putIfAbsent(player.m_20148_(), new Work(grate, now + 30 * pace, -1, now));
+        if (grate != null) {
+            if (grate.spent) tell(player, "Заслонка закрыта до конца раунда.");
+            else if (!grate.open && grate.side(player) < 0) {
+                workers.putIfAbsent(player.m_20148_(), new Work(grate.entry, now + 30 * pace, -1, now));
             }
             return true;
         }
@@ -425,23 +524,30 @@ final class FacilitySystems {
             tell(player, "Связь · откат " + seconds(remaining) + " с");
             return;
         }
-        if (signal == Signal.TASK && !validGenerator(terminal.task())) {
+        var task = closest(pos, terminal.tasks().stream().filter(this::isTask).toList());
+        var exit = closest(pos, terminal.exits().stream().filter(p -> round.exits.signalReady(player, p, round, now)).toList());
+        if (signal == Signal.TASK && task == null) {
             tell(player, "К терминалу не привязана действующая задача.");
             return;
         }
-        if (signal == Signal.EXIT && !round.exits.signalReady(player, terminal.exit(), round, now)) {
+        if (signal == Signal.EXIT && exit == null) {
             tell(player, "Привязанный выход пока недоступен.");
             return;
         }
         BlockPos target = switch (signal) {
             case HUNTER, MEDIC -> pos;
-            case TASK -> terminal.task();
-            case EXIT -> terminal.exit().m_7494_();
+            case TASK -> task;
+            case EXIT -> exit.m_7494_();
         };
         String label = signal.label + (signal == Signal.MEDIC ? " · " + player.m_7755_().getString() : "");
         signals.put(new RadioKey(terminal.zone(), signal), new RadioSignal(new Marker(target, label), now + 8 * 20 * pace));
         radioCooldowns.put(id, now + 15 * 20);
         sound(pos, "block.note_block.hat", .75f);
+    }
+
+    private static BlockPos closest(BlockPos origin, List<BlockPos> targets) {
+        return targets.stream().min(java.util.Comparator.comparingDouble(pos ->
+                Vec3.m_82512_(pos).m_82557_(Vec3.m_82512_(origin)))).orElse(null);
     }
 
     void tick(int elapsed) {
@@ -453,7 +559,7 @@ final class FacilitySystems {
             tickCircuitDoors();
             sync();
         }
-        tickGrate();
+        grates.values().forEach(this::tickGrate);
     }
 
     private void tickEmergency() {
@@ -503,8 +609,8 @@ final class FacilitySystems {
 
     private String zone() {
         return switch (emergency) {
-            case ISOLATION -> "Складской коридор";
-            case SECTOR -> SECTOR_NAME;
+            case ISOLATION -> isolationName;
+            case SECTOR -> sectorName;
             case BLACKOUT -> "Весь комплекс";
         };
     }
@@ -530,8 +636,9 @@ final class FacilitySystems {
             var player = Lockdown.find(level.m_7654_(), entry.getKey());
             var work = entry.getValue();
             var circuit = circuits.get(work.pos);
+            var grate = grates.get(work.pos);
             boolean usable = player != null && valid(player, work.pos) && switch (work.target) {
-                case -1 -> !grateOpen && now - work.held <= 12 && player.m_20185_() < grate.m_123341_();
+                case -1 -> grate != null && !grate.open && now - work.held <= 12 && grate.side(player) < 0;
                 case -2 -> emergency == Emergency.SECTOR && dark != null;
                 default -> circuit != null && powered(circuit) && grid(work.pos);
             };
@@ -541,9 +648,9 @@ final class FacilitySystems {
             if (!usable) continue;
             switch (work.target) {
                 case -1 -> {
-                    level.m_7731_(grate, Blocks.f_50016_.m_49966_(), 3);
-                    grateOpen = true;
-                    sound(grate, "block.metal.break", 1.5f);
+                    level.m_7731_(grate.entry, Blocks.f_50016_.m_49966_(), 3);
+                    grate.open = true;
+                    sound(grate.entry, "block.metal.break", 1.5f);
                 }
                 case -2 -> {
                     endEmergency();
@@ -559,36 +666,29 @@ final class FacilitySystems {
         }
     }
 
-    private void tickGrate() {
-        if (!grateOpen) return;
-        AABB passage = new AABB(grate);
-        if (grateSpent) {
-            tickGrateClose(passage);
-            return;
+    private void tickGrate(Grate grate) {
+        if (!grate.open) return;
+        AABB passage = new AABB(grate.entry);
+        var occupants = level.m_6443_(LivingEntity.class, passage, LivingEntity::m_6084_);
+        if (!grate.spent) {
+            for (var entity : occupants) {
+                if (entity instanceof ServerPlayer player && Lockdown.round(player) == round
+                        && Lockdown.canWorkObjective(player) && Lockdown.crawling(player) && grate.side(player) < 0) {
+                    grate.crossed.add(player.m_20148_());
+                }
+            }
+            for (UUID id : List.copyOf(grate.crossed)) {
+                var player = Lockdown.find(level.m_7654_(), id);
+                if (player == null || !Lockdown.canWorkObjective(player) || grate.side(player) < -1.5) grate.crossed.remove(id);
+                else if (grate.side(player) > .65 && near(player, grate.exit) && !occupants.contains(player)) grate.spent = true;
+            }
         }
-        List<LivingEntity> occupants = level.m_6443_(LivingEntity.class, passage, LivingEntity::m_6084_);
-        for (var entity : occupants) {
-            if (entity instanceof ServerPlayer player && Lockdown.round(player) == round
-                    && Lockdown.canWorkObjective(player) && Lockdown.crawling(player)
-                    && player.m_20185_() < grate.m_123341_() + .55) crossed.add(player.m_20148_());
+        if (grate.spent && occupants.isEmpty()) {
+            level.m_7731_(grate.entry, block("iron_block"), 3);
+            grate.open = false;
+            grate.crossed.clear();
+            sound(grate.entry, "block.iron_trapdoor.close", .8f);
         }
-        for (var id : List.copyOf(crossed)) {
-            var player = Lockdown.find(level.m_7654_(), id);
-            if (player == null || !Lockdown.canWorkObjective(player)) crossed.remove(id);
-            else if (player.m_20191_().f_82288_ >= grate.m_123341_() + 1 && player.m_20185_() < grate.m_123341_() + 3.5
-                    && Math.abs(player.m_20189_() - (grate.m_123343_() + .5)) < 1.5
-                    && Math.abs(player.m_20186_() - grate.m_123342_()) < .8) grateSpent = true;
-            else if (!occupants.contains(player)) crossed.remove(id);
-        }
-        if (grateSpent) tickGrateClose(passage);
-    }
-
-    private void tickGrateClose(AABB passage) {
-        if (!level.m_6443_(LivingEntity.class, passage, LivingEntity::m_6084_).isEmpty()) return;
-        level.m_7731_(grate, block("iron_block"), 3);
-        grateOpen = false;
-        crossed.clear();
-        sound(grate, "block.iron_trapdoor.close", .8f);
     }
 
     private static BlockState block(String id) {
@@ -668,9 +768,11 @@ final class FacilitySystems {
         radioCooldowns.clear();
         sent.clear();
         connector.clear();
-        crossed.clear();
-        isolation = panel = grate = null;
-        grateOpen = grateSpent = false;
+        grates.clear();
+        isolation = panel = null;
+        whole = sector = null;
+        sectorName = SECTOR_NAME;
+        isolationName = "Складской коридор";
         level = null;
         round = null;
     }

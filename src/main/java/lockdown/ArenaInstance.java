@@ -12,9 +12,10 @@ import net.ltxprogrammer.changed.init.ChangedBlocks;
 final class ArenaInstance {
     static final ArenaInstance BASE = new ArenaInstance(0, List.of());
     private static final int SPACING = 2048;
-    private record Part(BlockPos pos, BlockState state) {}
+    private record Part(BlockPos pos, BlockState state, net.minecraft.nbt.CompoundTag entity) {}
     private final int offset;
     private final List<Part> parts;
+    private MapLayout.Box selection;
 
     private ArenaInstance(int offset, List<Part> parts) {
         this.offset = offset;
@@ -23,7 +24,10 @@ final class ArenaInstance {
 
     static ArenaInstance copy(ServerLevel level, int slot) {
         var setup = ArenaSetup.get(level.m_7654_());
-        var bounds = setup.bounds(level);
+        return copy(level, slot, setup.bounds(level));
+    }
+
+    static ArenaInstance copy(ServerLevel level, int slot, BlockPos[] bounds) {
         var min = bounds[0];
         var max = bounds[1];
         long width = (long)max.m_123341_() - min.m_123341_() + 1;
@@ -41,14 +45,24 @@ final class ArenaInstance {
             if (!level.m_6857_().m_61937_(target) || !level.m_8055_(target).m_60795_()) return null;
             if (state.m_60713_(StandardObjectives.OPEN_BOX.get())) state = StandardObjectives.BOX.get().m_49966_();
             if (state.m_60713_(ChangedBlocks.GENERATOR.get())) state = state.m_61124_(Generator.POWERED, false);
-            parts.add(new Part(target, state));
+            var entity = level.m_7702_(source);
+            parts.add(new Part(target, state, entity == null ? null : entity.m_187480_()));
         }
         var instance = new ArenaInstance(offset, parts);
+        instance.selection = MapLayout.Box.between(min, max);
         int placed = 0;
         try {
             for (var part : parts) {
                 if (!level.m_7731_(part.pos(), part.state(), 18)) return null;
                 placed++;
+                if (part.entity() != null) {
+                    var tag = part.entity();
+                    tag.m_128405_("x", part.pos().m_123341_());
+                    tag.m_128405_("y", part.pos().m_123342_());
+                    tag.m_128405_("z", part.pos().m_123343_());
+                    var entity = net.minecraft.world.level.block.entity.BlockEntity.m_155241_(part.pos(), part.state(), tag);
+                    if (entity != null) level.m_151523_(entity);
+                }
             }
             return instance;
         } finally {
@@ -74,10 +88,10 @@ final class ArenaInstance {
     }
 
     List<ExitSite> exits(ArenaSetup setup) {
-        return setup.exits().stream().map(site -> new ExitSite(at(site.point()), site.radius(), site.kind())).toList();
+        return setup.exits().stream().filter(site -> selection == null || selection.contains(site.point().block())).map(site -> new ExitSite(at(site.point()), site.radius(), site.kind())).toList();
     }
 
     boolean contains(BlockPos pos) {
-        return offset != 0 && Math.abs((long)pos.m_123341_() - offset) < SPACING / 2;
+        return offset != 0 && selection != null && selection.contains(original(pos));
     }
 }

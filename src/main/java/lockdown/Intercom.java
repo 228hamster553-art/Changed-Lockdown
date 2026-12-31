@@ -91,13 +91,13 @@ public final class Intercom implements VoicechatPlugin {
         }
     }
 
-    private static final class Wiring extends SavedData {
+    static final class Wiring extends SavedData {
         private final Map<BlockPos, Set<BlockPos>> links = new HashMap<>();
         private final Map<UUID, BlockPos> selections = new HashMap<>();
 
         private Wiring() {}
 
-        private Wiring(CompoundTag tag) {
+        Wiring(CompoundTag tag) {
             var list = tag.m_128437_("Links", 10);
             for (int i = 0; i < list.size(); i++) {
                 var entry = list.m_128728_(i);
@@ -121,7 +121,7 @@ public final class Intercom implements VoicechatPlugin {
         }
     }
 
-    private static Wiring wiring(ServerLevel level) {
+    static Wiring wiring(ServerLevel level) {
         return level.m_8895_().m_164861_(Wiring::new, Wiring::new, "lockdown_intercom");
     }
 

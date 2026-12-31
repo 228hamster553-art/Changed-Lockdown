@@ -19,7 +19,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.util.FakePlayer;
 
 public final class HealthSync {
-    static final String VERSION = "68";
+    static final String VERSION = "69";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("lockdown", "round_health"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -54,6 +54,12 @@ public final class HealthSync {
     private HealthSync() {}
 
     static void register() {
+        clientPacket(34, EditorPacket.class, (packet, buffer) -> buffer.m_130079_(packet.state()),
+                buffer -> new EditorPacket(buffer.m_130260_()), packet -> MapEditorScreen.receive(packet.state()));
+        clientPacket(35, MapPanel.class, (packet, buffer) -> {
+            buffer.m_130070_(packet.page());
+            buffer.m_130130_(packet.role());
+        }, buffer -> new MapPanel(buffer.m_130136_(20), buffer.m_130242_()), packet -> InteractiveClassScreen.open(packet.page(), packet.role()));
         clientPacket(31, FacilitySystems.Hud.class, FacilitySystems.Hud::write, FacilitySystems.Hud::read, FacilityDisplay::update);
         clientPacket(32, FacilitySystems.Menu.class, FacilitySystems.Menu::write, FacilitySystems.Menu::read, FacilityDisplay::menu);
         clientPacket(33, FacilityAnnouncement.class, (packet, buffer) -> buffer.m_130070_(packet.text()),
@@ -145,6 +151,12 @@ public final class HealthSync {
         if (player instanceof FakePlayer) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
     }
+
+    private record EditorPacket(net.minecraft.nbt.CompoundTag state) {}
+    private record MapPanel(String page, int role) {}
+
+    static void mapEditor(ServerPlayer player, net.minecraft.nbt.CompoundTag state) { send(player, new EditorPacket(state)); }
+    static void mapPanel(ServerPlayer player, String page, int role) { send(player, new MapPanel(page, role)); }
 
     private record FacilityAnnouncement(String text) {}
 
@@ -442,6 +454,7 @@ public final class HealthSync {
     }
 
     static void clearClient() {
+        MapEditorScreen.clear();
         FacilityDisplay.clear();
         BloodTrailRenderer.clear();
         TrapRenderer.receive(null);

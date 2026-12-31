@@ -532,7 +532,8 @@ final class LobbyScreen extends Screen {
 
     private void buildGame() {
         if (state.practice()) {
-            button(left, content + 24, half(), "Закончить тренировку", true, true, () -> send(Action.PRACTICE, -1));
+            button(left, content + 24, half(), "Вернуться", true, true, () -> send(Action.PRACTICE, -1));
+            button(left, content + 44, half(), "Сбросить тренировку", true, false, () -> send(Action.PRACTICE, -2));
             return;
         }
         if (state.phase() == Lockdown.Phase.LOBBY) {
@@ -635,6 +636,7 @@ final class LobbyScreen extends Screen {
             leaveY += 19;
         }
         button(left, leaveY, half(), "Выйти из лобби", true, false, () -> send(Action.LEAVE, 0));
+        button(second(), Math.min(content + 107, bottom - 3 * ROW), half(), "Интерактивное лобби", true, false, () -> send(Action.INTERACTIVE_LOBBY, 0));
     }
 
     private void buildCreate() {
@@ -1640,7 +1642,7 @@ final class LobbyScreen extends Screen {
                 left, content + 5, half(), LIGHT);
         line(graphics, "Игроки · " + state.participants(), second(), content + 5, half(), LIGHT);
         line(graphics, state.rules().mode().label + " · " + state.minutes() + " мин", second(), content + 18, half(), MUTED);
-        int rows = Math.max(1, (Math.min(bottom - 2 * ROW, content + 81) - content - 20) / 12 - 1);
+        int rows = Math.max(1, (Math.min(bottom - 3 * ROW, content + 81) - content - 20) / 12 - 1);
         rosterScroll = Math.min(rosterScroll, Math.max(0, state.roster().size() - rows));
         motion.roster(graphics, state, second() + 3, content + 32, half() - 6, rows, rosterScroll);
         if (!state.random()) {
@@ -1656,7 +1658,7 @@ final class LobbyScreen extends Screen {
             }
             var role = teamRole(target);
             int modelTop = content + 46 + rows * 12;
-            int modelBottom = bottom - 25;
+            int modelBottom = Math.min(content + 106, bottom - 3 * ROW);
             int size = Math.min(20, (modelBottom - modelTop) / 3);
             if (role != null && size >= 9) {
                 graphics.m_280588_(second() + 2, modelTop, right - 2, modelBottom);

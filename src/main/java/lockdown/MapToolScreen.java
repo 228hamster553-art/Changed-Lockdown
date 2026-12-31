@@ -27,7 +27,7 @@ final class MapToolScreen extends Screen {
 
     private record ToolButton(MapTools.Tool tool, LobbyScreen.FlatButton button) {}
 
-    private MapToolScreen(MapTools.Tool selected) {
+    MapToolScreen(MapTools.Tool selected) {
         super(Component.m_237113_("Инструмент строителя"));
         this.selected = selected;
         exitsTab = selected != null && EXITS.contains(selected);
@@ -70,6 +70,10 @@ final class MapToolScreen extends Screen {
         int choiceWidth = (width - 16 - (columns - 1) * 4) / columns;
         tab("Инструменты", x + 8, false);
         tab("Выходы", x + 100, true);
+        if (MapEditor.enabled()) {
+            var editor = new LobbyScreen.FlatButton(x + width - 84, y + 4, 76, "Редактор", true, MapEditorScreen::request);
+            m_142416_(editor);
+        }
         for (int i = 0; i < perPage && page * perPage + i < tools.size(); i++) {
             var tool = tools.get(page * perPage + i);
             var button = new LobbyScreen.FlatButton(x + 8 + (i % columns) * (choiceWidth + 4),

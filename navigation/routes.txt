@@ -68,3 +68,5 @@
 Автообновление|LobbyScreen.buildReleases ModUpdates.check ModUpdates.download UpdateScreen ModUpdates.install
 Аварии и питание|LobbyScreen.buildRules LobbyRoom.handle Lockdown.launchRound FacilitySystems.start FacilitySystems.tickEmergency FacilitySystems.tickCircuitDoors ArenaLights.apply AccessControl.setDoor ExitObjective.tick
 Обходы и связь|Lockdown.lockAccessDoors FacilitySystems.use FacilityDisplay.tick FacilitySystems.input FacilitySystems.tickGrate FacilitySystems.signal RoundHud.render
+Редактор карты|MapToolScreen.m_7856_ MapEditor.handle MapEditor.block MapEditor.capture MapLayout.m_7176_ MapExport.export MapTemplate.install B01Map.create
+Физическое лобби|LobbyScreen.buildGame InteractiveLobby.enter InteractiveLobby.block InteractiveLobby.entity InteractiveClassScreen.open Lockdown.startPractice

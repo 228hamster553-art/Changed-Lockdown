@@ -20,7 +20,7 @@ final class FloorLootSpawns extends SavedData {
 
     private FloorLootSpawns() {}
 
-    private FloorLootSpawns(CompoundTag tag) {
+    FloorLootSpawns(CompoundTag tag) {
         ListTag list = tag.m_128437_("Points", 10);
         for (long packed : tag.m_128467_("RandomPoints")) legacyRandomPoints.add(BlockPos.m_122022_(packed));
         for (int i = 0; i < list.size(); i++) {

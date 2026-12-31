@@ -143,9 +143,28 @@ final class LobbyRoom {
         }
     }
 
+    void toggleReady(ServerPlayer player) {
+        var choice = members.get(player.m_20148_());
+        if (choice != null) handle(player, new Request(Action.READY, choice.ready ? 0 : 1, ""));
+    }
+
+    void unready(ServerPlayer player) {
+        var choice = members.get(player.m_20148_());
+        if (choice != null && choice.ready) handle(player, new Request(Action.READY, 0, ""));
+    }
+
+    Lockdown.Role trainingRole(ServerPlayer player) {
+        var choice = members.get(player.m_20148_());
+        if (choice == null) return Lockdown.Role.LAB_ASSISTANT;
+        return choice.team == Team.HUNTER
+                ? choice.hunter != null ? choice.hunter : rules.infection() ? Lockdown.Role.MIMIC : Lockdown.Role.HOPPER
+                : choice.survivor != null ? choice.survivor : Lockdown.Role.LAB_ASSISTANT;
+    }
+
     void remove(ServerPlayer player) {
         UUID id = player.m_20148_();
         if (members.remove(id) == null) return;
+        InteractiveLobby.leave(player);
         LobbyVoice.leave(player, this);
         if (id.equals(host)) host = members.keySet().stream().findFirst().orElse(null);
         if (!exists()) {
@@ -225,6 +244,14 @@ final class LobbyRoom {
             else send(player, false, "Недостаточно очков адаптации.");
             return;
         }
+        if (action == Action.MAP_EDITOR) {
+            MapEditor.handle(player, value, request.message());
+            return;
+        }
+        if (action == Action.INTERACTIVE_LOBBY) {
+            InteractiveLobby.enter(player);
+            return;
+        }
         if (action == Action.EDIT) {
             Lockdown.editorRequest(player, value);
             return;
@@ -238,6 +265,7 @@ final class LobbyRoom {
             return;
         }
         if (action == Action.MAP_TOOL) {
+            MapEditor.chooseLegacyTool(player);
             MapTools.select(player, value);
             return;
         }

@@ -24,7 +24,7 @@ final class FacilityWiring extends SavedData {
 
     private FacilityWiring() {}
 
-    private FacilityWiring(CompoundTag tag) {
+    FacilityWiring(CompoundTag tag) {
         ListTag previous = tag.m_128437_("Temporary", 10);
         for (int i = 0; i < previous.size(); i++) {
             var entry = previous.m_128728_(i);

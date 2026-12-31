@@ -83,7 +83,7 @@ final class AccessControl extends SavedData {
 
     private AccessControl() {}
 
-    private AccessControl(CompoundTag tag) {
+    AccessControl(CompoundTag tag) {
         b01Installed = tag.m_128471_("B01");
         b01FloorLoot = tag.m_128471_("B01FloorLoot");
         b01Keypads = tag.m_128471_("B01Keypads");
@@ -152,7 +152,7 @@ final class AccessControl extends SavedData {
     static void initialize(MinecraftServer server) {
         ServerLevel level = server.m_129783_();
         AccessControl access = get(level);
-        if (access.isB01() || server.m_129910_().m_5462_().equals(B01)) {
+        if (MapLayout.get(level).arena == null && (access.isB01() || server.m_129910_().m_5462_().equals(B01))) {
             access.installB01(level);
             GeneratorObjective.installB01(level);
         }
@@ -390,6 +390,8 @@ final class AccessControl extends SavedData {
     static void clearSelection(ServerPlayer player) {
         for (ServerLevel level : player.m_20194_().m_129785_()) get(level).selectedReaders.remove(player.m_20148_());
     }
+
+    Set<BlockPos> linkedDoors(BlockPos reader) { return Set.copyOf(readers.getOrDefault(reader, Set.of())); }
 
     Set<AccessZone> linkedZones(ServerLevel level, ArenaInstance arena) {
         var zones = java.util.EnumSet.noneOf(AccessZone.class);

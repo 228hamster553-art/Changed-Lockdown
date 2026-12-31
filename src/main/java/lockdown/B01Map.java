@@ -1,12 +1,9 @@
 package lockdown;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.ZipInputStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.server.MinecraftServer;
@@ -32,6 +29,7 @@ final class B01Map {
         if (settings.m_6535_() || Boolean.getBoolean("lockdown.testArena")) return;
         Path root = server.m_129843_(LevelResource.f_78182_).toAbsolutePath().normalize();
         if (Files.exists(root.resolve("data/lockdown_arena.dat"))) return;
+        MapLayout layout = null;
         try {
             Path region = root.resolve("region");
             if (Files.isDirectory(region)) {
@@ -40,13 +38,14 @@ final class B01Map {
                 }
             }
             if (TrainingMap.NAME.equals(settings.m_5462_())) TrainingMap.prepare(server);
-            else install(root);
+            else layout = MapTemplate.install(root);
         } catch (IOException error) {
             throw new IllegalStateException("Не удалось создать комплекс B-01", error);
         }
 
         boolean training = TrainingMap.NAME.equals(settings.m_5462_());
-        settings.m_7250_(training ? TrainingMap.LOBBY : LOBBY, training ? 0 : 180);
+        settings.m_7250_(layout != null ? layout.lobbyEntry.block() : training ? TrainingMap.LOBBY : LOBBY,
+                layout != null ? layout.lobbyEntry.yaw() : training ? 0 : 180);
         settings.m_5458_(GameType.ADVENTURE);
         settings.m_6247_(18000);
         settings.m_5557_(false);
@@ -61,42 +60,8 @@ final class B01Map {
         System.getLogger("Lockdown").log(System.Logger.Level.INFO, training ? "Training map scheduled" : "B-01: default facility installed");
     }
 
-    private static void install(Path root) throws IOException {
-        List<Path> created = new ArrayList<>();
-        try (InputStream resource = B01Map.class.getResourceAsStream("/lockdown/b01.zip")) {
-            if (resource == null) throw new IOException("Missing B-01 template");
-            try (ZipInputStream archive = new ZipInputStream(resource)) {
-                for (var entry = archive.getNextEntry(); entry != null; entry = archive.getNextEntry()) {
-                    String name = entry.getName();
-                    if (!name.matches("region/r\\.-?\\d+\\.-?\\d+\\.mca|data/lockdown_(arena|access|floor_loot)\\.dat")) {
-                        throw new IOException("Unexpected B-01 file: " + name);
-                    }
-                    Path destination = root.resolve(name);
-                    Files.createDirectories(destination.getParent());
-                    Files.createFile(destination);
-                    created.add(destination);
-                    try (var target = Files.newOutputStream(destination)) {
-                        archive.transferTo(target);
-                    }
-                }
-            }
-            if (!created.contains(root.resolve("data/lockdown_arena.dat")) || created.size() != 7) {
-                throw new IOException("Incomplete B-01 template");
-            }
-        } catch (IOException failure) {
-            for (Path file : created) {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException error) {
-                    failure.addSuppressed(error);
-                }
-            }
-            throw failure;
-        }
-    }
-
     static void atmosphere(ServerLevel level) {
-        if (level.m_46467_() % 8 != 0 || !AccessControl.get(level).isB01()) return;
+        if (level.m_46467_() % 8 != 0 || !AccessControl.get(level).isB01() || MapLayout.get(level).arena != null) return;
         if (Files.isDirectory(level.m_7654_().m_129843_(LevelResource.f_78180_).resolve("b01-atmosphere"))) return;
         for (int[] vent : VENTS) {
             level.m_8767_(GAS, vent[0], 92.5, vent[1], 42, 2.7, 0.8, 2.7, 0);

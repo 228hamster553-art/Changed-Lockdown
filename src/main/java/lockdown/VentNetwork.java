@@ -32,7 +32,7 @@ public final class VentNetwork extends SavedData {
 
     private VentNetwork() {}
 
-    private VentNetwork(CompoundTag tag) {
+    VentNetwork(CompoundTag tag) {
         // The old layout stored custom solid blocks rather than labels on Changed hatches.
         if (!tag.m_128471_("NativeDucts")) return;
         installed = tag.m_128471_("Installed");

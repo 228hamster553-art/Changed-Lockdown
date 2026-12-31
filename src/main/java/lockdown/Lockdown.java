@@ -202,6 +202,7 @@ public final class Lockdown {
         int nextId = 1;
 
         Round of(UUID id) {
+            for (var round : rooms.values()) if (round.practice && round.roles.containsKey(id)) return round;
             for (var round : rooms.values()) {
                 if (round.room.contains(id) || round.roles.containsKey(id)
                         || round.returnOnRespawn.containsKey(id) || round.lobbyOnRespawn.contains(id)) return round;
@@ -322,8 +323,7 @@ public final class Lockdown {
         var round = games(s).of(id);
         var seat = round.away.get(id);
         if (seat != null) return seat.body;
-        var target = round.practiceTarget;
-        return target != null && target.m_20148_().equals(id) ? target : null;
+        return round.practiceTargets.get(id);
     }
     static List<ServerPlayer> actors(MinecraftServer server, Round round) {
         var actors = new ArrayList<>(online(server));
@@ -344,7 +344,10 @@ public final class Lockdown {
         final Map<UUID, ArenaSetup.Point> spawnPoints = new HashMap<>();
         RoundRules rules = RoundRules.FREE;
         boolean practice;
+        boolean draftTrial;
+        MapLayout.Box practiceBounds;
         ServerPlayer practiceTarget;
+        final Map<UUID, ServerPlayer> practiceTargets = new HashMap<>();
         final FacilitySystems facility = new FacilitySystems();
         final DeviceGame devices = new DeviceGame();
         final StandardObjectives objectives = new StandardObjectives();
@@ -652,13 +655,13 @@ public final class Lockdown {
         MinecraftServer server = player.m_20194_();
         Round round = round(player);
         boolean managed = round.room.exists() || TestArena.get(server).ready() || ArenaSetup.get(server).complete(server);
-        return managed && !editing(player) && (round.phase == Phase.LOBBY || round.phase == Phase.COUNTDOWN
+        return managed && !InteractiveLobby.inside(player) && !editing(player) && (round.phase == Phase.LOBBY || round.phase == Phase.COUNTDOWN
                 || !round.roles.containsKey(player.m_20148_()) && !round.spectators.contains(player.m_20148_()));
     }
 
     static boolean canEdit(ServerPlayer player) {
         MinecraftServer server = player.m_20194_();
-        return phase(server) == Phase.LOBBY && (admin(player.m_20203_()) || !server.m_6982_() && server.m_6992_());
+        return phase(server) == Phase.LOBBY && (admin(player.m_20203_()) || !server.m_6982_() && server.m_7779_(player.m_36316_()));
     }
 
     static boolean canManageLobby(ServerPlayer player) {
@@ -926,6 +929,7 @@ public final class Lockdown {
             if (ArenaSetup.get(player.m_20194_()).training()) visitPoint(source, false);
         } else if (!enabled) {
             EditorSession session = round.editors.remove(id);
+            MapEditor.clear(player);
             AccessControl.clearSelection(player);
             Intercom.clear(player);
             if (session != null) {
@@ -1109,28 +1113,55 @@ public final class Lockdown {
         return 1;
     }
 
-    private static void practice(ServerPlayer player, int value) {
+    static void draftTrial(ServerPlayer player, int value) {
+        if (!MapEditor.allowed(player) || value < 0 || value >= Role.values().length) return;
+        edit(player.m_20203_(), false);
+        startPractice(player, Role.values()[value], true);
+    }
+
+    static void practice(ServerPlayer player, int value) {
         var server = player.m_20194_();
-        var games = games(server);
         var current = round(player);
         if (current.practice && value < 0) {
-            finish(server, current, "Тренировка окончена.");
-            sendLobby(player, true, "Тренировка окончена.");
+            var role = current.roles.get(player.m_20148_());
+            boolean draft = current.draftTrial;
+            finish(server, current, "");
+            if (value == -2 && role != null && player.m_6084_()) startPractice(player, role, draft);
+            else {
+                var layout = MapLayout.get(server.m_129783_());
+                if (current.practiceBounds != null && !draft && layout.trainingReturn != null
+                        && !InteractiveLobby.inside(player) && player.m_6084_()) layout.trainingReturn.teleport(player);
+                sendLobby(player, true, "Тренировка окончена.");
+            }
             return;
         }
-        if (current != games.common || current.phase != Phase.LOBBY || editing(player) || value < 0 || value >= Role.values().length) {
-            sendLobby(player, false, "Выйдите из комнаты перед тренировкой.");
-            return;
-        }
-        var role = Role.values()[value];
+        if (current.phase != Phase.LOBBY || editing(player) || value < 0 || value >= Role.values().length) return;
+        startPractice(player, Role.values()[value], false);
+    }
+
+    private static void startPractice(ServerPlayer player, Role role, boolean draft) {
+        var server = player.m_20194_();
+        var current = round(player);
+        var map = MapLayout.get(server.m_129783_());
+        current.room.unready(player);
         var demo = new Round(new LobbyRoom());
         demo.practice = true;
+        demo.draftTrial = draft;
+        demo.practiceBounds = draft ? map.arena : map.training;
+        if (demo.practiceBounds == null && current != games(server).common) {
+            sendLobby(player, false, "Для отдельной тренировки настройте границы полигона.");
+            return;
+        }
         demo.roles.put(player.m_20148_(), role);
-        games.rooms.put(games.nextId++, demo);
+        games(server).rooms.put(games(server).nextId++, demo);
         if (start(player.m_20203_(), 10) == 0) {
-            games.prune();
+            demo.roles.clear();
+            games(server).prune();
             sendLobby(player, false, "Для полигона нужна готовая арена.");
-        } else sendLobby(player, false, "");
+        } else {
+            HealthSync.mapPanel(player, "CLOSE", -1);
+            sendLobby(player, false, "");
+        }
     }
 
     private static int startLegacy(CommandSourceStack source, int minutes) {
@@ -1190,7 +1221,7 @@ public final class Lockdown {
                 reagent |= puddle.contains(RoundItems.REAGENT.get());
             }
         }
-        return round.exits.hasRoute(server, round.rules, round.duration, elapsed, round.objectives, card, reagent);
+        return round.exits.hasRoute(server, round, elapsed, card, reagent);
     }
 
     private static boolean reserveArena(MinecraftServer server, Round round) {
@@ -1198,10 +1229,11 @@ public final class Lockdown {
         for (var other : games(server).all()) {
             if (other != round && other.phase != Phase.LOBBY) occupied.add(other.arena.slot());
         }
-        int slot = 0;
+        int slot = round.practiceBounds == null ? 0 : 1;
         while (occupied.contains(slot)) slot++;
         if (slot == 0) return true;
-        round.arena = ArenaInstance.copy(server.m_129783_(), slot);
+        round.arena = round.practiceBounds == null ? ArenaInstance.copy(server.m_129783_(), slot)
+                : ArenaInstance.copy(server.m_129783_(), slot, round.practiceBounds.limits());
         if (round.arena != null) return true;
         round.arena = ArenaInstance.BASE;
         return false;
@@ -1239,7 +1271,9 @@ public final class Lockdown {
         Map<ArenaSetup.Point, Integer> occupancy = new HashMap<>();
         var survivorSpawns = setup.shuffledSpawns(false);
         var hunterSpawns = setup.shuffledSpawns(true);
-        if (round.rules.infection() && setup.training() && setup.infectionSpawn() != null
+        var layout = MapLayout.get(server.m_129783_());
+        if (round.rules.infection() && !layout.infection.isEmpty()) survivorSpawns = new ArrayList<>(layout.infection);
+        else if (round.rules.infection() && setup.training() && setup.infectionSpawn() != null
                 && round.roles.size() <= ArenaSetup.PLAYERS_PER_SPAWN) {
             survivorSpawns = List.of(setup.infectionSpawn());
         }
@@ -1252,6 +1286,7 @@ public final class Lockdown {
             }
             Role role = entry.getValue();
             round.returnPoints.put(id, ArenaSetup.Point.at(player));
+            if (!round.practice) InteractiveLobby.leave(player);
             round.previousModes.putIfAbsent(id, player.f_8941_.m_9290_());
             if (role.hunter) {
                 round.transformed.add(id);
@@ -1266,6 +1301,7 @@ public final class Lockdown {
             player.m_6210_();
             boolean separateSpawn = role.hunter && role != Role.MIMIC;
             List<ArenaSetup.Point> points = separateSpawn ? hunterSpawns : survivorSpawns;
+            if (round.practice && !round.draftTrial && layout.trainingEntry != null) points = List.of(layout.trainingEntry);
             if (points.isEmpty()) {
                 points = List.of(testMap ? TestArena.teamSpawn(player, separateSpawn) : ArenaSetup.Point.at(player));
             }
@@ -1295,18 +1331,32 @@ public final class Lockdown {
 
     private static void spawnPracticeTarget(ServerPlayer player, Round round, Role role) {
         var level = (ServerLevel) player.m_9236_();
-        var profile = new com.mojang.authlib.GameProfile(UUID.randomUUID(), "LockdownDummy");
+        var layout = MapLayout.get(level);
+        var points = round.practiceBounds == null || round.draftTrial ? List.<ArenaSetup.Point>of() : layout.targets;
+        if (points.isEmpty()) spawnTarget(player, round, role, null);
+        else for (var point : points) spawnTarget(player, round, role, point);
+        if (!round.draftTrial && !role.hunter) {
+            for (var trap : layout.traps) round.hunt.trainingTrap(player, round.arena.at(trap));
+        }
+    }
+
+    private static void spawnTarget(ServerPlayer player, Round round, Role role, ArenaSetup.Point configured) {
+        var level = (ServerLevel) player.m_9236_();
+        var profile = new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Dummy" + round.practiceTargets.size());
         var target = new net.minecraftforge.common.util.FakePlayer(level, profile);
         var pos = player.m_20182_().m_82549_(player.m_20252_(1).m_82490_(3));
-        var spot = new ArenaSetup.Point(level.m_46472_().m_135782_(), pos.f_82479_, player.m_20186_(), pos.f_82481_,
-                player.m_146908_() + 180, 0).safeFor(target, p -> Math.hypot(p.x() - player.m_20185_(), p.z() - player.m_20189_()) >= 2);
+        if (configured == null && round.practiceBounds != null && !round.draftTrial) configured = MapLayout.get(level).dummy;
+        var point = configured == null ? new ArenaSetup.Point(level.m_46472_().m_135782_(), pos.f_82479_, player.m_20186_(), pos.f_82481_,
+                player.m_146908_() + 180, 0) : round.arena.at(configured);
+        var spot = point.safeFor(target, p -> Math.hypot(p.x() - player.m_20185_(), p.z() - player.m_20189_()) >= 2);
         if (spot == null) return;
         Role dummyRole = role.hunter || role == Role.MEDIC ? Role.LAB_ASSISTANT : Role.HOPPER;
         target.m_7678_(spot.x(), spot.y(), spot.z(), spot.yaw(), 0);
         player.f_8906_.m_9829_(new net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket(
                 net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, target));
         if (!level.m_7967_(target)) return;
-        round.practiceTarget = target;
+        round.practiceTargets.put(target.m_20148_(), target);
+        if (round.practiceTarget == null) round.practiceTarget = target;
         round.roles.put(target.m_20148_(), dummyRole);
         var vitals = new Vitals(dummyRole.maxHealth(), dummyRole, 1);
         if (role == Role.MEDIC) vitals.current = 1;
@@ -1316,7 +1366,9 @@ public final class Lockdown {
     private static void launchRound(MinecraftServer server, Round round) {
         AccessControl.closeDoors(server, round.arena);
         FloorLootSpawns.reset(server, true, round.arena);
-        round.generators.required(round.rules.generators());
+        var map = MapLayout.get(server.m_129783_());
+        int generators = map.exitRules.values().stream().mapToInt(MapLayout.ExitRule::generators).max().orElse(0);
+        round.generators.required(Math.max(round.rules.generators(), generators));
         round.generators.reset(server.m_129783_());
         round.exits.reset();
         if (round.rules.standard() && ArenaSetup.get(server).training()) {
@@ -1385,15 +1437,16 @@ public final class Lockdown {
 
     private static void finish(MinecraftServer server, Round round, String reason) {
         if (round.phase == Phase.LOBBY) return;
-        if (round.practiceTarget != null) {
-            UUID id = round.practiceTarget.m_20148_();
+        if (!round.practiceTargets.isEmpty()) {
             releaseRoundGrabs(server, round);
-            round.practiceTarget.m_146870_();
+            var ids = List.copyOf(round.practiceTargets.keySet());
+            round.practiceTargets.values().forEach(Entity::m_146870_);
+            round.practiceTargets.clear();
             round.practiceTarget = null;
-            round.roles.remove(id);
-            round.vitals.remove(id);
+            ids.forEach(round.roles::remove);
+            ids.forEach(round.vitals::remove);
             for (var player : online(server)) if (round.roles.containsKey(player.m_20148_())) {
-                player.f_8906_.m_9829_(new net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket(List.of(id)));
+                player.f_8906_.m_9829_(new net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket(ids));
             }
         }
         round.roles.keySet().forEach(MimicSilence::clear);
@@ -1432,7 +1485,7 @@ public final class Lockdown {
             }
             else round.pendingModes.put(entry.getKey(), entry.getValue());
         }
-        if (TestArena.get(server).ready()) {
+        if (TestArena.get(server).ready() && round.practiceBounds == null) {
             for (ServerPlayer player : online(server)) {
                 if (round.roles.containsKey(player.m_20148_()) || round.spectators.contains(player.m_20148_())) {
                     if (player.m_6084_()) TestArena.lobby(player);
@@ -1457,6 +1510,7 @@ public final class Lockdown {
         round.devices.reset(server);
         round.exits.reset();
         round.facility.stop();
+        round.exits.restoreDoors(server.m_129783_());
         round.arena.release(server.m_129783_());
         round.arena = ArenaInstance.BASE;
         for (ServerPlayer player : online(server)) {
@@ -1508,6 +1562,7 @@ public final class Lockdown {
         }
         round.hunt.lighting.stop(server.m_129783_());
         round.facility.stop();
+        round.exits.restoreDoors(server.m_129783_());
         round.phase = Phase.WRAP_UP;
         for (var entry : round.vitals.entrySet()) {
             if (entry.getValue().combat.melody == null) continue;
@@ -2151,7 +2206,7 @@ public final class Lockdown {
 
     static List<ServerPlayer> activeSurvivors(ServerPlayer hunter, Round round) {
         var players = actors(hunter.m_20194_(), round);
-        if (round.practiceTarget != null) players.add(round.practiceTarget);
+        players.addAll(round.practiceTargets.values());
         return players.stream()
                 .filter(p -> p.m_9236_() == hunter.m_9236_() && p.m_6084_() && active(round, p.m_20148_()))
                 .filter(p -> !round.roles.get(p.m_20148_()).hunter)
@@ -2480,7 +2535,7 @@ public final class Lockdown {
 
         var level = (ServerLevel) target.m_9236_();
         level.m_269196_(target, source);
-        if (vitals.current == 0 && target == round.practiceTarget) {
+        if (vitals.current == 0 && round.practiceTargets.containsKey(target.m_20148_())) {
             vitals.current = vitals.maximum;
             return true;
         }
@@ -3081,6 +3136,7 @@ public final class Lockdown {
 
     private static void award(MinecraftServer server, UUID id, int points, String label) {
         var round = games(server).of(id);
+        if (round.practice) return;
         points = round.rules.reward(points);
         if (points <= 0) return;
         round.report.award(id, points);
@@ -3143,7 +3199,10 @@ public final class Lockdown {
         MinecraftServer server = event.getServer();
         B01Map.atmosphere(server.m_129783_());
         Intercom.tick(server);
-        if (server.m_129921_() % 20 == 0) WorldStats.get(server).retry();
+        if (server.m_129921_() % 20 == 0) {
+            WorldStats.get(server).retry();
+            for (var player : online(server)) InteractiveLobby.keepInside(player);
+        }
         var games = games(server);
         for (Round round : games.all()) tickRound(server, round);
         games.prune();
@@ -3331,6 +3390,7 @@ public final class Lockdown {
         AccessControl.clearSelection(player);
         Intercom.clear(player);
         round.room.forgetChatRate(player);
+        MapEditor.clear(player);
         EditorSession editor = round.editors.remove(id);
         if (editor != null) {
             editor.restore(player);
@@ -3473,6 +3533,9 @@ public final class Lockdown {
         var arena = ArenaSetup.get(event.getServer());
         var level = event.getServer().m_129783_();
         FacilityWiring.get(level).recover(level);
+        var mapped = MapLayout.get(level);
+        InteractiveLobby.restoreNpcs(level, mapped);
+        InteractiveLobby.refresh(level, mapped.interactions.keySet());
         arena.installTrainingExits(level);
         arena.installStandardTraining(level);
         arena.installInfectionTraining(level);
@@ -3493,16 +3556,22 @@ public final class Lockdown {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void lockAccessDoors(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || !(event.getLevel() instanceof ServerLevel level)) return;
+        if (event.getHand() == InteractionHand.MAIN_HAND && (MapEditor.block(player, event.getPos(), false)
+                || InteractiveLobby.block(player, event.getPos()))) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+            return;
+        }
         if (event.getHand() == InteractionHand.MAIN_HAND && editing(player)
                 && event.getItemStack().m_41720_() == RoundItems.READER.get()) {
-            String result = AccessControl.get(level).placeOrLink(player, level, event.getPos(), event.getHitVec().m_82434_());
+            String result = MapEditor.tool(player, level, () -> AccessControl.get(level).placeOrLink(player, level, event.getPos(), event.getHitVec().m_82434_()));
             player.m_5661_(text(result), true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             return;
         }
         if (event.getHand() == InteractionHand.MAIN_HAND && editing(player) && MapTools.isTool(event.getItemStack())) {
-            String message = MapTools.use(player, level, event.getHitVec());
+            String message = MapEditor.tool(player, level, () -> MapTools.use(player, level, event.getHitVec()));
             if (message != null) player.m_5661_(text(message), true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
@@ -3583,6 +3652,23 @@ public final class Lockdown {
             if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, "Откройте дверь картой через считыватель.");
         }
     }
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void mapLeftClick(PlayerInteractEvent.LeftClickBlock event) {
+        if (event.getAction() == PlayerInteractEvent.LeftClickBlock.Action.START
+                && event.getEntity() instanceof ServerPlayer player && MapEditor.block(player, event.getPos(), true)) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void mapEntityClick(PlayerInteractEvent.EntityInteract event) {
+        if (event.getHand() != InteractionHand.MAIN_HAND || !(event.getEntity() instanceof ServerPlayer player)) return;
+        if (MapEditor.entity(player, event.getTarget()) || InteractiveLobby.entity(player, event.getTarget())) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void blockMelodyInteractions(PlayerInteractEvent event) {
         if (event instanceof PlayerInteractEvent.EntityInteract interaction && interaction.getEntity() instanceof ServerPlayer helper
@@ -3729,6 +3815,7 @@ public final class Lockdown {
                 if (player != null) reset(player);
             }
         }
+        MapEditor.stop(server.m_129783_());
         LobbyVoice.stop(server);
         Intercom.stop(server);
         GAMES.remove(server);

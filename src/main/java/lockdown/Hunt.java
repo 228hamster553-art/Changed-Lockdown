@@ -469,6 +469,10 @@ final class Hunt {
         }
     }
 
+    void trainingTrap(ServerPlayer player, ArenaSetup.Point point) {
+        traps.add(new Trap(player.m_20148_(), new Vec3(point.x(), point.y(), point.z()), 1));
+    }
+
     private void traps(Round round, List<ServerPlayer> survivors, long now) {
         traps.removeIf(trap -> !active(round, trap.owner));
         for (var iterator = traps.iterator(); iterator.hasNext();) {

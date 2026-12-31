@@ -17,7 +17,12 @@ record ExitStatus(String name, List<Requirement> requirements, boolean near,
 
     static ExitStatus evaluate(ExitSite.Kind kind, String name, RoundRules rules, int elapsed,
                                int duration, boolean near, Progress progress) {
-        int opens = rules.opensAt(kind);
+        return evaluate(kind, name, rules, elapsed, duration, near, progress, null);
+    }
+
+    static ExitStatus evaluate(ExitSite.Kind kind, String name, RoundRules rules, int elapsed,
+                               int duration, boolean near, Progress progress, MapLayout.ExitRule configured) {
+        int opens = opensAt(kind, rules, configured, duration);
         boolean lift = kind == ExitSite.Kind.CARGO || kind == ExitSite.Kind.EMERGENCY;
         boolean timedLift = lift && rules.standard();
         var fault = progress.fault();
@@ -46,7 +51,9 @@ record ExitStatus(String name, List<Requirement> requirements, boolean near,
         }
         if (rules.standard()) {
             switch (kind) {
-                case PLAIN, GATE -> count(requirements, "Генераторы", progress.generators(), rules.generators());
+                case PLAIN, GATE -> {
+                    if (configured == null) count(requirements, "Генераторы", progress.generators(), rules.generators());
+                }
                 case DECON -> {
                     count(requirements, "Насосы", progress.pumps(), 2);
                     count(requirements, "Щитки", progress.panels(), 2);
@@ -55,15 +62,22 @@ record ExitStatus(String name, List<Requirement> requirements, boolean near,
                 case CARGO, EMERGENCY -> { }
             }
         } else {
-            if (kind.power > 0) count(requirements, "Генераторы", progress.generators(), kind.power);
+            if (kind.power > 0 && configured == null) count(requirements, "Генераторы", progress.generators(), kind.power);
             if (!lift && kind.card != null) add(requirements, progress.hasCard(), "Карта · " + kind.card.label);
         }
+        if (configured != null && configured.generators() > 0) count(requirements, "Генераторы", progress.generators(), configured.generators());
         if (kind.capacity != Integer.MAX_VALUE) {
             int places = timedLift ? (progress.departed() ? 0 : 1) : progress.places();
             add(requirements, places > 0, "Свободных мест · " + places);
         }
         return new ExitStatus(name, List.copyOf(requirements), near, seconds(opens - elapsed),
                 timedLift ? seconds(closes - elapsed) : -1, unavailable);
+    }
+
+    static int opensAt(ExitSite.Kind kind, RoundRules rules, MapLayout.ExitRule configured, int duration) {
+        if (configured == null) return rules.opensAt(kind);
+        int target = configured.minutes() * RoundRules.MINUTE * rules.pace();
+        return rules.pace() > 1 ? Math.min(target, Math.max(0, duration - 2 * RoundRules.MINUTE)) : target;
     }
 
     private static void add(List<Requirement> requirements, boolean done, String label) {

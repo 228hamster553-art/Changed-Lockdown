@@ -239,7 +239,7 @@ final class LobbyExtras {
             });
         }
         pages(roles.size());
-        button(center + 4, floor - 17, right - center - 4, "Опробовать на полигоне", false, !state.joined(),
+        button(center + 4, floor - 17, right - center - 4, "Опробовать на полигоне", false, state.phase() == Lockdown.Phase.LOBBY,
                 () -> send(LobbyProtocol.Action.PRACTICE, role.ordinal(), ""));
     }
 
