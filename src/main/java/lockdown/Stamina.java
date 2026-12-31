@@ -13,6 +13,8 @@ final class Stamina {
     private static final int STUMBLE_TICKS = 10;
     private static final UUID EXERTION_SPEED = UUID.fromString("67cde0a7-6b13-4fc7-983a-7898a2936737");
     private static final UUID ADRENALINE_SPEED = UUID.fromString("52658703-684c-4405-8535-f84bd9f7d8f6");
+    static final int HOPPER_JUMP_COST = 5;
+    private final int jumpCost;
     final int maximum;
     private final boolean hunter;
     private final boolean canStumble;
@@ -36,10 +38,15 @@ final class Stamina {
     private HealthSync.StaminaHud sent = HealthSync.StaminaHud.HIDDEN;
 
     Stamina(boolean hunter) {
-        this(hunter, !hunter, 1);
+        this(hunter, !hunter, 1, 25);
     }
 
-    Stamina(boolean hunter, boolean canStumble, int pace) {
+    Stamina(Lockdown.Role role, int pace) {
+        this(role.hunter, role != Lockdown.Role.GUARD, pace, role == Lockdown.Role.HOPPER ? HOPPER_JUMP_COST : 25);
+    }
+
+    private Stamina(boolean hunter, boolean canStumble, int pace, int jumpCost) {
+        this.jumpCost = jumpCost;
         this.pace = pace;
         this.hunter = hunter;
         this.canStumble = canStumble;
@@ -131,13 +138,13 @@ final class Stamina {
     }
 
     boolean jumpReady(long now) {
-        return now >= nextJump && !abilitiesLocked() && !stumbling() && (freeJump || remaining >= 25);
+        return now >= nextJump && !abilitiesLocked() && !stumbling() && (freeJump || remaining >= jumpCost);
     }
 
     boolean jump(ServerPlayer player, long now, int adrenaline) {
         if (!jumpReady(now)) return false;
         nextJump = now + 20;
-        if (!freeJump) spend(player, 25, adrenaline);
+        if (!freeJump) spend(player, jumpCost, adrenaline);
         return true;
     }
 

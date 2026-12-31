@@ -422,7 +422,7 @@ public final class Lockdown {
             hunt = new Hunt.State(pace);
             this.maximum = maximum;
             this.current = maximum;
-            stamina = new Stamina(role.hunter, role != Role.GUARD, pace);
+            stamina = new Stamina(role, pace);
             combat = new CombatState(role.protection());
             combat.cursed = role == Role.CURSED;
             if (combat.cursed) combat.unstable = 1;
