@@ -39,6 +39,15 @@ final class LobbyRoom {
 
     boolean contains(UUID id) { return members.containsKey(id); }
 
+    boolean host(UUID id) { return id.equals(host); }
+
+    RoundRules rules() { return rules; }
+
+    List<String> participantNames() {
+        return members.values().stream().filter(member -> !member.spectator)
+                .map(member -> member.name.toLowerCase(java.util.Locale.ROOT)).toList();
+    }
+
     RoomInfo info(MinecraftServer server, int id, boolean playing, boolean watchable) {
         return new RoomInfo(id, members.get(host).name, participantCount(), rules.seats(), rules.mode(), playing, watchable, WorldStats.get(server).player(host).extras().selected("ROOM"));
     }

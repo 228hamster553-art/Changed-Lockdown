@@ -471,8 +471,8 @@ final class LobbyScreen extends Screen {
     void addDirectoryInput(EditBox box) { m_142416_(box); }
 
     private void buildServerTabs() {
-        int count = ServerBrowser.essential() ? 4 : 3;
-        String[] names = {"Текущий сервер", "Публичные серверы", "Мои серверы", "Друзья в Essential"};
+        int count = ServerBrowser.essential() ? 5 : 4;
+        String[] names = {"Текущий сервер", "Публичные серверы", "Мои серверы", "Поиск матчей", "Друзья в Essential"};
         int span = right - left + 4;
         for (int i = 0; i < count; i++) {
             int x = left + i * span / count;
@@ -480,8 +480,10 @@ final class LobbyScreen extends Screen {
             int tab = i;
             var control = (FlatButton) button(x, content - 19, width, names[i], !standalone() || i != 0,
                     i == 0 && page == Page.GAME || i == 1 && page == Page.PUBLIC || i == 2 && page == Page.SAVED, () -> {
-                        if (tab == 3) {
+                        if (tab == 4) {
                             ServerBrowser.openEssential(this);
+                        } else if (tab == 3) {
+                            f_96541_.m_91152_(new OnlineScreen(this));
                         } else {
                             Page target = tab == 0 ? Page.GAME : tab == 1 ? Page.PUBLIC : Page.SAVED;
                             if (target != page) navigate(target);
@@ -639,25 +641,56 @@ final class LobbyScreen extends Screen {
         button(second(), Math.min(content + 107, bottom - 3 * ROW), half(), "Интерактивное лобби", true, false, () -> send(Action.INTERACTIVE_LOBBY, 0));
     }
 
+    private String visibility = "";
+    private boolean allowOnlineWatch = true;
+
     private void buildCreate() {
         for (var mode : RoundRules.Mode.values()) {
             button(left, content + 20 + mode.ordinal() * ROW, half(), mode.label, true, createMode == mode, () -> {
                 createMode = mode;
+                if (mode == RoundRules.Mode.FREE && visibility.equals("ranked")) visibility = "public";
+                build();
+            });
+        }
+        String[] labels = {"Локальное", "Публичное", "По приглашению", "Публичное · рейтинговое"};
+        String[] values = {"", "public", "invite", "ranked"};
+        for (int i = 0; i < values.length; i++) {
+            String value = values[i];
+            boolean available = i == 0 || f_96541_.m_91092_() != null && OnlineDirectory.configured()
+                    && (i != 3 || createMode != RoundRules.Mode.FREE);
+            button(second(), content + 20 + i * ROW, half(), labels[i], available, visibility.equals(value), () -> {
+                visibility = value;
                 build();
             });
         }
         if (createMode == RoundRules.Mode.FREE) {
-            durationInput = minutesField(second(), content + 59, Math.min(60, half()), createMinutes);
+            durationInput = minutesField(second(), content + 100, Math.min(60, half()), createMinutes);
             durationInput.m_94151_(value -> createMinutes = value);
+        }
+        if (!visibility.isEmpty()) {
+            button(second(), content + (createMode == RoundRules.Mode.FREE ? 120 : 100), half(),
+                    allowOnlineWatch ? "Зрители разрешены" : "Зрители отключены", true, allowOnlineWatch, () -> {
+                        allowOnlineWatch = !allowOnlineWatch;
+                        build();
+                    });
         }
         button(left, content + 100, half(), "Создать игру", true, true, () -> {
             switch (createMode) {
-                case STANDARD -> HealthSync.request(Action.CREATE, 25, "standard");
-                case PLUS -> HealthSync.request(Action.CREATE, 40, "plus");
-                case INFECTION -> HealthSync.request(Action.CREATE, 25, "infection");
+                case STANDARD -> create(25, "standard");
+                case PLUS -> create(40, "plus");
+                case INFECTION -> create(25, "infection");
                 case FREE -> submitDuration();
             }
         });
+    }
+
+    private void create(int minutes, String mode) {
+        if (!visibility.isEmpty() && !OnlineClient.publish()) {
+            notify("Не удалось открыть локальное подключение или настроить общий сервис.");
+            return;
+        }
+        HealthSync.request(Action.CREATE, minutes, visibility.isEmpty() ? mode
+                : mode + ":" + visibility + ":" + (allowOnlineWatch ? "1" : "0"));
     }
 
     private void buildProfile() {
@@ -955,7 +988,8 @@ final class LobbyScreen extends Screen {
             notify("Введите от 1 до 60 минут.");
             return;
         }
-        send(page == Page.RULES ? Action.DURATION : Action.CREATE, minutes);
+        if (page == Page.RULES) send(Action.DURATION, minutes);
+        else create(minutes, "free");
     }
 
     void focusChat() {

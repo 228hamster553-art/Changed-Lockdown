@@ -355,6 +355,7 @@ public final class Lockdown {
         final Map<UUID,Role> roles=new LinkedHashMap<>();
         final LobbyRoom room;
         ArenaInstance arena = ArenaInstance.BASE;
+        OnlineHost onlineHost;
 
         Round(LobbyRoom room) { this.room = room; }
         final Map<UUID, EditorSession> editors = new HashMap<>();
@@ -713,12 +714,28 @@ public final class Lockdown {
                     sendLobby(player, false, "Достигнут лимит комнат.");
                     return;
                 }
+                String[] options = request.message().split(":", 3);
+                boolean publish = options.length == 3 && Set.of("public", "invite", "ranked").contains(options[1]);
+                if (publish && (player.m_20194_().m_6982_() || !player.m_20194_().m_7779_(player.m_36316_())
+                        || OnlineHost.port(player.m_20194_()) <= 0 || !OnlineDirectory.configured()
+                        || options[1].equals("ranked") && !Set.of("standard", "plus", "infection").contains(options[0]))) {
+                    sendLobby(player, false, "Для сетевого лобби откройте локальный мир и настройте общий сервис.");
+                    return;
+                }
                 current = new Round(new LobbyRoom(games.common.room));
                 current.forms.putAll(games.common.forms);
-                games.rooms.put(games.nextId++, current);
+                int id = games.nextId++;
+                games.rooms.put(id, current);
+                if (publish) current.onlineHost = new OnlineHost(id, options[1], options[2].equals("1"), player);
+                request = new LobbyProtocol.Request(request.action(), request.value(), options[0]);
             } else {
                 current = games.rooms.get(request.value());
+                if (current != null && current.onlineHost != null && !current.onlineHost.canJoin(player)) {
+                    sendLobby(player, false, "Подключитесь через каталог или код приглашения.");
+                    return;
+                }
                 if (current != null && inCombat(current) && current.room.exists()) {
+                    if (current.onlineHost != null && !current.onlineHost.watchable()) return;
                     joinSpectator(player, current);
                     return;
                 }
@@ -1190,6 +1207,8 @@ public final class Lockdown {
     private static int start(CommandSourceStack s,int minutes){
         MinecraftServer server=s.m_81377_();Round r=round(s);if(r.phase!=Phase.LOBBY)return reply(s,"Раунд уже запущен.",false);
         List<ServerPlayer> enrolled=new ArrayList<>();int survivors=0,hunters=0;for(ServerPlayer p:online(server)){Role role=r.roles.get(p.m_20148_());if(role!=null){enrolled.add(p);if(role.hunter)hunters++;else survivors++;}}
+        if (r.onlineHost != null && !r.onlineHost.canStart(enrolled))
+            return reply(s, "Дождитесь полного подтверждённого состава рейтинговой очереди.", false);
         var progress = WorldStats.get(server);
         for (ServerPlayer player : enrolled) {
             UUID id = player.m_20148_();
@@ -1382,6 +1401,7 @@ public final class Lockdown {
     }
 
     private static void launchRound(MinecraftServer server, Round round) {
+        if (round.onlineHost != null) round.onlineHost.launch(server, round);
         AccessControl.closeDoors(server, round.arena);
         FloorLootSpawns.reset(server, true, round.arena);
         var map = MapLayout.get(server.m_129783_());
@@ -1455,6 +1475,7 @@ public final class Lockdown {
 
     private static void finish(MinecraftServer server, Round round, String reason) {
         if (round.phase == Phase.LOBBY) return;
+        if (round.onlineHost != null) round.onlineHost.abort();
         if (!round.practiceTargets.isEmpty()) {
             releaseRoundGrabs(server, round);
             var ids = List.copyOf(round.practiceTargets.keySet());
@@ -1578,6 +1599,7 @@ public final class Lockdown {
             finish(server, round, "Тренировка окончена.");
             return;
         }
+        if (round.onlineHost != null) round.onlineHost.finish(server, round, huntersWon);
         round.hunt.lighting.stop(server.m_129783_());
         round.facility.stop();
         round.exits.restoreDoors(server.m_129783_());
@@ -3222,7 +3244,10 @@ public final class Lockdown {
             for (var player : online(server)) InteractiveLobby.keepInside(player);
         }
         var games = games(server);
-        for (Round round : games.all()) tickRound(server, round);
+        for (Round round : games.all()) {
+            tickRound(server, round);
+            if (round.onlineHost != null && server.m_129921_() % 10 == 0) round.onlineHost.tick(server, round);
+        }
         games.prune();
     }
 
@@ -3835,6 +3860,7 @@ public final class Lockdown {
     @SubscribeEvent public void stopping(ServerStoppingEvent event) {
         var server = event.getServer();
         for (var round : games(server).all()) {
+            if (round.onlineHost != null) round.onlineHost.close(server);
             finish(server, round, "Сервер остановлен.");
             for (var id : round.transformed) {
                 var player = find(server, id);
@@ -3842,6 +3868,7 @@ public final class Lockdown {
             }
         }
         MapEditor.stop(server.m_129783_());
+        OnlineHost.stop(server);
         LobbyVoice.stop(server);
         Intercom.stop(server);
         GAMES.remove(server);

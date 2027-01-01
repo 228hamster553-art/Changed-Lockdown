@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 
 final class MatchReturn {
-    private record Saved(String address, String name, int room, String mode, String version, long deadline) {}
+    private record Saved(String address, String name, int room, String mode, String version, long deadline, String relayRoom) {}
     private static Saved saved;
     private static MatchTicket ticket;
     private static boolean initialized, intentional;
@@ -24,7 +24,8 @@ final class MatchReturn {
         ticket = current.room() < 0 ? null : current;
         intentional = false;
         load();
-        if (saved != null && saved.address.equalsIgnoreCase(address)) clear();
+        if (saved != null && (saved.address.equalsIgnoreCase(address)
+                || saved.relayRoom != null && saved.relayRoom.equals(OnlineClient.room(address)))) clear();
         if (current.room() >= 0 && HealthSync.lobby.canWatch() && client.f_91080_ == null)
             client.m_91152_(new LobbyScreen(LobbyScreen.Page.WATCH));
     }
@@ -34,7 +35,7 @@ final class MatchReturn {
     static void disconnected() {
         if (ticket != null && !intentional && address != null) {
             saved = new Saved(address, name, ticket.room(), ticket.mode(), ticket.version(),
-                    System.currentTimeMillis() + ReturnSeat.SECONDS * 1000L);
+                    System.currentTimeMillis() + ReturnSeat.SECONDS * 1000L, OnlineClient.room(address));
             initialized = true;
             try { DirectoryHttp.save(file(), DirectoryHttp.JSON.toJson(saved)); } catch (IOException ignored) {}
         }
@@ -76,6 +77,13 @@ final class MatchReturn {
         int x = parent.f_96543_ - w - 8;
         var button = new LobbyScreen.FlatButton(x, 8, w, "Вернуться в матч", true, () -> {
             if (saved == null) return;
+            if (saved.relayRoom != null) {
+                OnlineClient.join(parent, saved.relayRoom, "", true, error ->
+                    Minecraft.m_91087_().m_91152_(new net.minecraft.client.gui.screens.DisconnectedScreen(
+                            parent, net.minecraft.network.chat.Component.m_237113_("Возврат в матч"),
+                            net.minecraft.network.chat.Component.m_237113_(error))));
+                return;
+            }
             if (!DirectoryHttp.VERSION.equals(saved.version)) {
                 ModUpdates.require(parent, saved.version, saved.address);
                 return;

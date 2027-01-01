@@ -1,12 +1,14 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { onlineMatches } from './online-matches.mjs';
 
 const registryFile = process.env.LOCKDOWN_REGISTRY;
 const releaseFile = process.env.LOCKDOWN_RELEASES || new URL('../src/main/resources/assets/lockdown/releases.json', import.meta.url);
-if (!registryFile) throw new Error('Set LOCKDOWN_REGISTRY to a private registrations JSON file');
+const online = process.env.LOCKDOWN_ONLINE ? onlineMatches(process.env.LOCKDOWN_ONLINE) : null;
+if (!registryFile && !online) throw new Error('Set LOCKDOWN_REGISTRY or LOCKDOWN_ONLINE');
 
-const registrations = JSON.parse(await readFile(resolve(registryFile), 'utf8'));
+const registrations = registryFile ? JSON.parse(await readFile(resolve(registryFile), 'utf8')) : [];
 const allowed = new Map();
 const addresses = new Set();
 for (const { token, address, name } of registrations) {
@@ -66,6 +68,7 @@ async function heartbeat(req, res) {
 
 const server = createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
     const path = req.url.split('?', 1)[0];
+    if (online && req.method === 'POST' && path === '/v2/online') return online(req, res, json);
     if (req.method === 'POST' && path === '/v1/heartbeat') return heartbeat(req, res);
     if (req.method === 'GET' && path === '/v1/servers') {
         const now = Date.now();
