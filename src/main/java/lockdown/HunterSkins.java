@@ -24,9 +24,7 @@ public final class HunterSkins {
             new Skin(8, Role.POSSESSED, "Тёмный волк", 400, "changed:form_dark_latex_wolf/male"),
             new Skin(9, Role.POSSESSED, "Кровавый волк", 700, "changed:form_latex_mutant_bloodcell_wolf"),
             new Skin(10, Role.HOPPER, "Кристальная кошка", 300, "changed_addon:form_himalayan_crystal_gas_cat/female"),
-            new Skin(11, Role.HOPPER, "Ветряной кот", 500, "changed_addon:form_latex_wind_cat/male"),
-            new Skin(12, Role.MIMIC, "Затуманенный", 350, "changed_addon:form_dazed_latex"),
-            new Skin(13, Role.MIMIC, "Пуро", 650, "changed_addon:form_puro_kind/male"));
+            new Skin(11, Role.HOPPER, "Ветряной кот", 500, "changed_addon:form_latex_wind_cat/male")); // Retired IDs 12 and 13 are reserved.
 
     static Skin byId(int id) {
         return id >= 0 && id < ALL.size() ? ALL.get(id) : null;

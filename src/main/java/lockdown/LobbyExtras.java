@@ -52,6 +52,7 @@ final class LobbyExtras {
     private LobbyProtocol.State state = HealthSync.lobby;
     private int page, filter, weekScroll, weekMaxScroll, week = -1;
     private SharedShop.Song song;
+    private boolean songOwned;
     private boolean confirm, rotating;
     private float yaw;
     private int left, right, center, top, amount, floor, header;
@@ -100,8 +101,15 @@ final class LobbyExtras {
         center = (left + right) / 2;
         top = header + (section.catalog() ? 54 : 22);
         amount = Math.max(2, (floor - top - 42) / 18);
+        var previous = state.stats().extras();
         state = owner.menuState();
-        if (item != null && extras().owns(item.id())) confirm = false;
+        if (section.catalog() && item != null && extras().owns(item.id())) {
+            if (!previous.owns(item.id())) {
+                page = 0;
+                if (section == Section.TROPHIES) filter = 0;
+            }
+            confirm = false;
+        }
         switch (section) {
             case SHOP, POSES, SEALS, ANIMATIONS, TROPHIES -> shop();
             case MUSIC -> music();
@@ -112,11 +120,19 @@ final class LobbyExtras {
     }
 
     private void music() {
-        var catalog = SharedShop.songs();
+        var catalog = SharedShop.songs().stream()
+                .sorted(java.util.Comparator.comparing(track -> !SharedShop.owns("music:" + track.id())))
+                .toList();
         if (catalog.isEmpty()) return;
         top = header + 35;
         amount = Math.max(1, (floor - top - 35) / 18);
-        if (!catalog.contains(song)) song = catalog.get(0);
+        if (song == null) song = catalog.get(0);
+        else {
+            var id = song.id();
+            song = catalog.stream().filter(track -> track.id().equals(id)).findFirst().orElse(catalog.get(0));
+            if (song.id().equals(id) && !songOwned && SharedShop.owns("music:" + id)) page = 0;
+        }
+        songOwned = SharedShop.owns("music:" + song.id());
         page = Math.min(page, (catalog.size() - 1) / amount);
         for (int i = page * amount; i < Math.min(catalog.size(), (page + 1) * amount); i++) {
             var track = catalog.get(i);
@@ -124,6 +140,7 @@ final class LobbyExtras {
                     track.equals(song), true, () -> {
                         LobbyMusic.endPreview();
                         song = track;
+                        songOwned = SharedShop.owns("music:" + track.id());
                         confirm = false;
                         owner.rebuildExtras();
                     });
@@ -200,14 +217,15 @@ final class LobbyExtras {
                     case TROPHIES -> entry.type() == ExtrasCatalog.Type.TROPHY && accepts(entry);
                     default -> false;
                 }).filter(entry -> entry.price() > 0 || extras().owns(entry.id()))
-                .filter(entry -> SharedShop.visible("extra:" + entry.id(), extras().owns(entry.id()))).toList();
+                .filter(entry -> SharedShop.visible("extra:" + entry.id(), extras().owns(entry.id())))
+                .sorted(java.util.Comparator.comparing(entry -> !extras().owns(entry.id())))
+                .toList();
         if (!entries.contains(item)) {
             String staged = stagedCard.getOrDefault(category.name(), extras().selected(category.name()));
             item = entries.stream().filter(entry -> entry.id().equals(staged)).findFirst()
                     .orElse(entries.isEmpty() ? null : entries.get(0));
             if (item != null && section.decorations() && category.profile()) {
                 stagedCard.put(category.name(), item.id());
-                page = entries.indexOf(item) / amount;
             }
         }
         page = Math.min(page, Math.max(0, (entries.size() - 1) / amount));

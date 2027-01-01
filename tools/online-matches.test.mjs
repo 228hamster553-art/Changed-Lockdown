@@ -58,6 +58,10 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     const { code } = await ok(0, heartbeat);
     const shop = await ok(0, { op: 'shop' });
     assert.equal(shop.music.length, 13);
+    for (const id of [12, 13]) {
+        assert.equal(shop.offers['skin:' + id], undefined);
+        assert.equal((await request(0, { op: 'buy', item: 'skin:' + id })).status, 400);
+    }
     assert.equal((await request(0, { op: 'buy', item: 'music:friday' })).status, 409);
     assert.equal((await ok(1, { op: 'catalog' })).rooms.length, 0);
     const first = await ok(1, { op: 'join', code, compat: 'test' });

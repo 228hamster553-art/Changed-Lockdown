@@ -22,7 +22,7 @@ for (const [id, price] of Object.entries(extras)) prices.set('extra:' + id, pric
 const classes = { guard: 750, conduit: 1250, medic: 1000, melody: 1250, cursed: 500, engineer: 1500,
     ghost: 1500, trapper: 750, luminar: 1000, possessed: 1500 };
 for (const [id, price] of Object.entries(classes)) prices.set('class:' + id, price);
-[350, 500, 400, 600, 300, 550, 300, 500, 400, 700, 300, 500, 350, 650]
+[350, 500, 400, 600, 300, 550, 300, 500, 400, 700, 300, 500]
     .forEach((price, id) => prices.set('skin:' + id, price));
 const conditions = new Map();
 for (const [id, price, event, goal] of [
@@ -114,7 +114,7 @@ export function shop(file, failure) {
         if (item) {
             if (!player.owned.includes(item)) throw failure(403, 'Предмет не куплен');
             const skin = /^skin:(\d+)$/.exec(item);
-            const roles = ['trapper','conduit','luminar','ghost','possessed','hopper','mimic'];
+            const roles = ['trapper','conduit','luminar','ghost','possessed','hopper'];
             const name = item.slice(6);
             const category = name.split('_', 1)[0].toUpperCase();
             const allowed = skin ? slot === 'skin:' + roles[Math.floor(Number(skin[1]) / 2)]

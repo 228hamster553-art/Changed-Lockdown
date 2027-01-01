@@ -29,6 +29,7 @@ public final class LobbyScreen extends Screen {
             .sorted(Comparator.comparingInt(role -> role == Lockdown.Role.HOPPER ? 0 : 1))
             .toList();
     private Lockdown.Role shopRole = Lockdown.Role.GUARD;
+    private boolean browsedShopClasses;
     private boolean confirmClass;
     private WorldStats.Mode storage;
     private Screen titleParent;
@@ -353,6 +354,10 @@ public final class LobbyScreen extends Screen {
         if (target == Page.CLASSES || target == Page.BANS) {
             var role = teamRole(state.team());
             preview.select(target == Page.SHOP ? Lockdown.Role.GUARD : role == null ? Lockdown.Role.LAB_ASSISTANT : role, false);
+        }
+        if (target == Page.SHOP && page != target) {
+            browsedShopClasses = false;
+            shopSkills.reset();
         }
         if (target == Page.CREATE) createMode = RoundRules.Mode.STANDARD;
         page = target;
@@ -874,7 +879,8 @@ public final class LobbyScreen extends Screen {
 
     private java.util.List<Lockdown.Role> shopClasses(boolean hunter) {
         return CLASS_ORDER.stream().filter(role -> role.hunter == hunter && role.price() > 0)
-                .filter(role -> SharedShop.visible("class:" + role.id(), state.stats().unlocked(role))).toList();
+                .filter(role -> SharedShop.visible("class:" + role.id(), state.stats().unlocked(role)))
+                .sorted(java.util.Comparator.comparing(role -> !state.stats().unlocked(role))).toList();
     }
 
     private void buildShop() {
@@ -882,7 +888,7 @@ public final class LobbyScreen extends Screen {
         int y = content + 16 + ROW;
         int split = half() / 2;
         var current = shopClasses(shopRole.hunter);
-        if (!current.contains(shopRole) && !current.isEmpty()) {
+        if (!current.isEmpty() && (!current.contains(shopRole) || !browsedShopClasses && shopRole != current.get(0))) {
             shopRole = current.get(0);
             shopSkills.reset();
             confirmClass = false;
@@ -913,6 +919,7 @@ public final class LobbyScreen extends Screen {
             });
         } else {
             var buy = button(left, y, half(), "Купить · " + classPrice(shopRole) + " ОА", affordable, false, () -> {
+                browsedShopClasses = true;
                 confirmClass = true;
                 build();
             });
@@ -932,6 +939,7 @@ public final class LobbyScreen extends Screen {
         if (direction == 0 && shopRole.hunter == hunter) return;
         int index = items.indexOf(shopRole);
         shopRole = items.get(index < 0 ? 0 : Math.floorMod(index + direction, items.size()));
+        browsedShopClasses = direction != 0;
         confirmClass = false;
         skinYaw = 0;
         shopSkills.reset();
@@ -978,11 +986,17 @@ public final class LobbyScreen extends Screen {
         openExtras(section);
     }
 
+    private java.util.List<Lockdown.Role> skinRoles(boolean fromClasses) {
+        return CLASS_ORDER.stream().filter(role -> !HunterSkins.forRole(role).isEmpty()
+                && (!fromClasses || state.rules().allows(role))).toList();
+    }
+
     private void openSkins(boolean fromClasses) {
+        var roles = skinRoles(fromClasses);
+        if (roles.isEmpty()) return;
         wardrobe = fromClasses;
-        skinRole = teamRole(Team.HUNTER);
-        if (!wardrobe && skinRole == Lockdown.Role.MIMIC) skinRole = Lockdown.Role.HOPPER;
-        chooseSkinRole(skinRole);
+        var preferred = teamRole(Team.HUNTER);
+        chooseSkinRole(roles.contains(preferred) ? preferred : roles.get(0));
         navigate(Page.SKINS);
     }
 
@@ -994,8 +1008,8 @@ public final class LobbyScreen extends Screen {
     }
 
     private void cycleSkinRole(int direction) {
-        var roles = CLASS_ORDER.stream()
-                .filter(role -> role.hunter && (!wardrobe || state.rules().allows(role))).toList();
+        var roles = skinRoles(wardrobe);
+        if (roles.isEmpty()) return;
         chooseSkinRole(roles.get(Math.floorMod(roles.indexOf(skinRole) + direction, roles.size())));
         build();
     }
@@ -1003,29 +1017,26 @@ public final class LobbyScreen extends Screen {
     private void buildSkins() {
         shopTabs();
         int y = content + 16 + ROW;
-        boolean cycle = !wardrobe || !state.rules().infection();
+        boolean cycle = skinRoles(wardrobe).size() > 1;
         button(left, y, 18, "‹", cycle, false, () -> cycleSkinRole(-1));
         button(left + 20, y, half() - 40, skinRole.label, false, false, () -> {});
         button(left + half() - 18, y, 18, "›", cycle, false, () -> cycleSkinRole(1));
+        var owned = state.stats();
+        var options = HunterSkins.forRole(skinRole).stream()
+                .filter(option -> SharedShop.visible("skin:" + option.id(), owned.unlocked(option)))
+                .toList();
+        if (skin != null && !options.contains(skin)) skin = null;
+        for (var option : options) {
+            if (owned.unlocked(option)) skinOption(option, y += ROW);
+        }
         y += ROW;
         button(left, y, half(), "Базовая · 0 ОА", true, skin == null, () -> {
             skin = null;
             confirmSkin = false;
             build();
         });
-        if (skin != null && !SharedShop.visible("skin:" + skin.id(), state.stats().unlocked(skin))) skin = null;
-        for (var option : HunterSkins.forRole(skinRole)) {
-            if (!SharedShop.visible("skin:" + option.id(), state.stats().unlocked(option))) continue;
-            y += ROW;
-            var widget = (FlatButton) button(left, y, half(), option.label(), true, skin == option, () -> {
-                skin = option;
-                skinYaw = 0;
-                confirmSkin = false;
-                build();
-            });
-            widget.locked = !state.stats().unlocked(option);
-            widget.price = (widget.locked ? "" : "✓ ") + skinPrice(option) + (half() < 136 ? "" : " ОА");
-            widget.m_257544_(Tooltip.m_257550_(label(option.label() + " · " + skinPrice(option) + " ОА")));
+        for (var option : options) {
+            if (!owned.unlocked(option)) skinOption(option, y += ROW);
         }
         y += ROW;
         boolean unlocked = skin == null || state.stats().unlocked(skin);
@@ -1049,6 +1060,19 @@ public final class LobbyScreen extends Screen {
                 build();
             });
         }
+    }
+
+    private void skinOption(HunterSkins.Skin option, int y) {
+        var widget = (FlatButton) button(left, y, half(), option.label(), true, skin == option, () -> {
+            skin = option;
+            skinYaw = 0;
+            confirmSkin = false;
+            build();
+        });
+        widget.locked = !state.stats().unlocked(option);
+        widget.price = widget.locked ? skinPrice(option) + (half() < 136 ? "" : " ОА") : "✓";
+        widget.m_257544_(Tooltip.m_257550_(label(option.label() + " · "
+                + (widget.locked ? skinPrice(option) + " ОА" : "Куплено"))));
     }
 
     private void buildClasses(boolean bans) {
@@ -1079,7 +1103,7 @@ public final class LobbyScreen extends Screen {
             }
             if (bans) widget.m_257544_(Tooltip.m_257550_(label(banned ? "Запрещён" : "Разрешён")));
         }
-        if (page == Page.CLASSES) {
+        if (page == Page.CLASSES && !skinRoles(true).isEmpty()) {
             button(second(), content + classGridEnd() + 3, half(), "Скины охотников", true, false, () -> openSkins(true));
         }
         int pages = classPages();
