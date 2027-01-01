@@ -35,7 +35,7 @@ final class OnlineClient {
             return;
         }
         OnlineRelay.IO.execute(() -> {
-            Socket relay = null;
+            OnlineRelay relay = null;
             ServerSocket local = null;
             try {
                 relay = OnlineRelay.connect(ticket);

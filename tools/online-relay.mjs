@@ -1,11 +1,13 @@
 import { createServer as tcp } from 'node:net';
 import { createServer as tls } from 'node:tls';
 import { readFileSync } from 'node:fs';
+import { WebSocketServer, createWebSocketStream } from 'ws';
 
-export function relay(tickets, options) {
+export function relay(tickets, options, httpServer) {
     function connect(socket) {
         socket.on('error', () => socket.destroy());
-        socket.setTimeout(8000, () => socket.destroy());
+        const timeout = setTimeout(() => socket.destroy(), 8000).unref();
+        socket.once('close', () => clearTimeout(timeout));
         let line = Buffer.alloc(0);
         const read = chunk => {
             const end = chunk.indexOf(10);
@@ -22,7 +24,7 @@ export function relay(tickets, options) {
             if (end + 1 < chunk.length) socket.unshift(chunk.subarray(end + 1));
             pair[entry.side] = socket;
             socket.on('close', () => pair.close());
-            socket.setTimeout(0);
+            clearTimeout(timeout);
             if (pair.host && pair.guest) {
                 pair.host.write('OK\n');
                 pair.guest.write('OK\n');
@@ -31,6 +33,15 @@ export function relay(tickets, options) {
             }
         };
         socket.on('data', read);
+    }
+
+    if (options.websocket === true) {
+        const server = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
+        httpServer.on('upgrade', (request, socket, head) => {
+            if (request.url !== '/v2/relay' || server.clients.size >= 1024) return socket.destroy();
+            server.handleUpgrade(request, socket, head, client => connect(createWebSocketStream(client)));
+        });
+        return true;
     }
 
     const secure = Boolean(options.cert && options.key);

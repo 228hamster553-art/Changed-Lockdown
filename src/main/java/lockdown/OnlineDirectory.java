@@ -8,7 +8,7 @@ final class OnlineDirectory {
     record Room(String id, String name, String mode, String version, String compat, int online,
                 int capacity, String status, boolean watchable, boolean ranked) {}
     record Ticket(String id, String name, String ticket, String relay, int port, boolean tls, boolean local,
-                  String player) {}
+                  String player, boolean websocket) {}
     record Leader(String name, int rating) {}
     record Response(Room[] rooms, Ticket connect, Ticket[] incoming, String code, String match, String[] roster,
                     boolean verified, boolean waiting, boolean ready, boolean confirmed, long since, long deadline,

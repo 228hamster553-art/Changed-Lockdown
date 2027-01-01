@@ -122,7 +122,7 @@ public final class OnlineHost {
 
     private void accept(MinecraftServer server, OnlineDirectory.Ticket ticket) {
         Socket local = null;
-        Socket remote = null;
+        OnlineRelay remote = null;
         int port = -1;
         try {
             remote = OnlineRelay.connect(ticket);

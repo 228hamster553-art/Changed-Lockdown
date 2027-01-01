@@ -5,8 +5,6 @@ import { onlineMatches } from './online-matches.mjs';
 
 const registryFile = process.env.LOCKDOWN_REGISTRY;
 const releaseFile = process.env.LOCKDOWN_RELEASES || new URL('../src/main/resources/assets/lockdown/releases.json', import.meta.url);
-const online = process.env.LOCKDOWN_ONLINE ? onlineMatches(process.env.LOCKDOWN_ONLINE) : null;
-if (!registryFile && !online) throw new Error('Set LOCKDOWN_REGISTRY or LOCKDOWN_ONLINE');
 
 const registrations = registryFile ? JSON.parse(await readFile(resolve(registryFile), 'utf8')) : [];
 const allowed = new Map();
@@ -86,4 +84,7 @@ const server = createServer({ headersTimeout: 5000, requestTimeout: 10000 }, asy
     }
     return json(res, 404, {});
 });
+const online = process.env.LOCKDOWN_ONLINE || process.env.LOCKDOWN_ONLINE_CONFIG
+    ? onlineMatches(process.env.LOCKDOWN_ONLINE, server) : null;
+if (!registryFile && !online) throw new Error('Set LOCKDOWN_REGISTRY or LOCKDOWN_ONLINE');
 server.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1');

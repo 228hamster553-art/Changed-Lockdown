@@ -3,7 +3,7 @@ loaderVersion="[47,48)"
 license="All Rights Reserved"
 [[mods]]
 modId="lockdown"
-version="0.15.85-test"
+version="0.15.86-test"
 displayName="Changed: Lockdown"
 description='''Asymmetric PvP round controller for Changed: MC. Player roles, countdown, Changed transformations, round administration. No bundled Changed assets.'''
 [[dependencies.lockdown]]

@@ -9,8 +9,10 @@ const validKey = key => typeof key === 'string' && /^[A-Za-z0-9._+-]{1,48}$/.tes
 const failure = (status, error) => Object.assign(new Error(error), { status });
 const lease = 12_000;
 
-export function onlineMatches(file) {
-    const config = JSON.parse(readFileSync(file, 'utf8'));
+export function onlineMatches(file, httpServer) {
+    const readConfig = () => file ? JSON.parse(readFileSync(file, 'utf8'))
+        : JSON.parse(process.env.LOCKDOWN_ONLINE_CONFIG);
+    const config = readConfig();
     const range = { initial: 100, everySeconds: 15, step: 50, maximum: 600, size: 2, ...config.range };
     if (!number(range.initial, 0, 100000) || !number(range.maximum, range.initial, 100000)
         || !number(range.step, 1, 10000) || !number(range.everySeconds, 1, 3600) || !number(range.size, 2, 8))
@@ -20,7 +22,7 @@ export function onlineMatches(file) {
         throw new Error('Missing relay or rating state configuration');
     if (!relayOptions.cert && relayOptions.host !== '127.0.0.1') throw new Error('Plain relay is loopback-only');
     function accounts() {
-        const rows = JSON.parse(readFileSync(file, 'utf8')).players;
+        const rows = readConfig().players;
         const result = new Map();
         const names = new Set();
         for (const row of rows) {
@@ -38,7 +40,8 @@ export function onlineMatches(file) {
     try { scores = JSON.parse(readFileSync(config.state, 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const rooms = new Map(), queue = new Map(), matches = new Map(), tickets = new Map(), pairs = new Set();
-    const secure = relay(tickets, relayOptions);
+    const secure = relay(tickets, relayOptions, httpServer);
+    const endpoint = { relay: relayOptions.host, port: relayOptions.port, tls: secure, websocket: relayOptions.websocket === true };
     const rating = id => Object.hasOwn(scores.players, id) ? scores.players[id].rating : 1000;
     const accountFor = id => [...accounts().values()].find(row => row.id === id);
     const matching = (a, b) => a.mode === b.mode && a.compat === b.compat;
@@ -100,7 +103,7 @@ export function onlineMatches(file) {
         pairs.add(pair);
         tickets.set(pair.hostToken, { pair, side: 'host' });
         tickets.set(pair.guestToken, { pair, side: 'guest' });
-        return { ...describe(room), ticket: pair.guestToken, relay: relayOptions.host, port: relayOptions.port, tls: secure };
+        return { ...describe(room), ticket: pair.guestToken, ...endpoint };
     }
 
     function assemble(now) {
@@ -194,7 +197,7 @@ export function onlineMatches(file) {
             const matchesHere = [...matches.values()].filter(m => m.room === current.id);
             const incoming = [...pairs].filter(p => p.room === current.id && !p.host && !p.announced).map(p => {
                 p.announced = true;
-                return { ticket: p.hostToken, player: p.name, relay: relayOptions.host, port: relayOptions.port, tls: secure };
+                return { ticket: p.hostToken, player: p.name, ...endpoint };
             });
             for (const p of pairs) if (p.room === current.id && members.includes(p.player)) p.admitted = true;
             return { code: current.code, incoming, match: matchesHere.find(m => m.accepted.size === m.members.length)?.id,
