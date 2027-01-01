@@ -18,7 +18,7 @@ public final class OnlineHost {
     private static final Map<MinecraftServer, Integer> PORTS = new ConcurrentHashMap<>();
     private record Admission(MinecraftServer server, int room, String name, Socket local) {}
     private record Result(String id, boolean hunter, boolean won) {}
-    private record Summary(String id, boolean hunter, boolean won, int points, int kills, int tasks, boolean died) {}
+    private record Summary(String id, boolean hunter, boolean won, int points, int kills, int tasks, boolean died, List<String> events) {}
     private String receipt;
     private final int room;
     private final String visibility;
@@ -30,6 +30,8 @@ public final class OnlineHost {
     private volatile boolean closed;
     private String code = "", match;
     private Set<String> roster = Set.of();
+    private Set<String> disabledClasses = Set.of();
+    private boolean blocked;
     private record RankedLaunch(String id, CompletableFuture<OnlineDirectory.Response> request) {}
     private RankedLaunch started;
 
@@ -64,6 +66,8 @@ public final class OnlineHost {
 
     boolean watchable() { return watchable; }
 
+    boolean allows(Lockdown.Role role) { return !disabledClasses.contains(role.id()); }
+
     void tick(MinecraftServer server, Lockdown.Round round) {
         if (closed) return;
         if (!round.room.host(ownerId)) {
@@ -91,6 +95,7 @@ public final class OnlineHost {
                 Map.entry("public", !visibility.equals("invite")), Map.entry("ranked", visibility.equals("ranked")),
                 Map.entry("status", status), Map.entry("watchable", watchable && status.equals("RUNNING")),
                 Map.entry("mode", rules.mode().name()), Map.entry("version", DirectoryHttp.VERSION),
+                Map.entry("map", mapId(server)),
                 Map.entry("compat", OnlineDirectory.COMPAT), Map.entry("capacity", rules.seats()),
                 Map.entry("members", round.room.participantNames()))).whenComplete((response, failure) ->
             server.execute(() -> {
@@ -111,10 +116,18 @@ public final class OnlineHost {
                             : "Лобби опубликовано");
                 }
                 match = response.match();
+                blocked = response.blocked();
+                disabledClasses = response.disabledClasses() == null ? Set.of() : Set.of(response.disabledClasses());
                 roster = response.roster() == null ? Set.of() : Set.of(response.roster());
                 if (response.incoming() != null)
                     for (var ticket : response.incoming()) OnlineRelay.IO.execute(() -> accept(server, ticket));
             }));
+    }
+
+    private static String mapId(MinecraftServer server) {
+        if (AccessControl.get(server.m_129783_()).isB01()) return "b01";
+        String id = server.m_129910_().m_5462_().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]+", "_");
+        return id.length() > 48 ? id.substring(0, 48) : id.isEmpty() ? "custom" : id;
     }
 
     private void notice(MinecraftServer server, String text) {
@@ -161,6 +174,7 @@ public final class OnlineHost {
     }
 
     boolean canStart(Collection<ServerPlayer> players) {
+        if (blocked) return false;
         if (!visibility.equals("ranked")) return true;
         var names = new HashSet<String>();
         return match != null && players.stream().allMatch(player -> canJoin(player) && names.add(name(player)))
@@ -183,7 +197,7 @@ public final class OnlineHost {
                 boolean hunter = entry.getValue().hunter;
                 return new Summary(stats.name.toLowerCase(Locale.ROOT), hunter,
                         hunter == huntersWon && !round.abandoned.contains(entry.getKey()), stats.points,
-                        stats.kills, stats.completed() + (stats.escaped ? 1 : 0), stats.died);
+                        stats.kills, stats.completed() + (stats.escaped ? 1 : 0), stats.died, List.copyOf(stats.shopEvents));
             }).toList();
             OnlineDirectory.request(Map.of("op", "settle", "room", key(), "receipt", receipt, "rows", rows));
             receipt = null;

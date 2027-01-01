@@ -30,7 +30,7 @@ final class PlayerProgress {
         var directory = Path.of(System.getProperty("user.home"), ".changed-lockdown", "profiles");
         try {
             var stats = apply(directory, client.f_91074_.m_20148_(), update);
-            HealthSync.reply(new ProgressSync.Reply(update.session(), update.sequence(), SharedShop.stats(stats)));
+            HealthSync.reply(new ProgressSync.Reply(update.session(), update.sequence(), SharedShop.stats(stats, false)));
         } catch (IOException | RuntimeException error) {
             failed = true;
             System.getLogger("Lockdown").log(System.Logger.Level.ERROR, "Player profile unavailable", error);

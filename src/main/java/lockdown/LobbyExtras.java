@@ -13,10 +13,11 @@ import static lockdown.LobbyScreen.MUTED;
 
 final class LobbyExtras {
     enum Section {
-        SHOP("Оформление"), TROPHIES("Трофеи"), MUSIC("Музыка"), DOSSIER("Досье"), WEEK("Операции"), ARCHIVE("Архив");
+        SHOP("Карточки"), POSES("Позы"), SEALS("Печати"), ANIMATIONS("Анимации"), TROPHIES("Трофеи"), MUSIC("Музыка"), DOSSIER("Досье"), WEEK("Операции"), ARCHIVE("Архив");
         final String label;
         Section(String label) { this.label = label; }
-        boolean catalog() { return this == SHOP || this == TROPHIES || this == MUSIC; }
+        boolean decorations() { return this == SHOP || this == POSES || this == SEALS || this == ANIMATIONS; }
+        boolean catalog() { return decorations() || this == TROPHIES || this == MUSIC; }
     }
 
     private static final String[] FILTER = {"Все", "В процессе", "Можно купить", "Куплено"};
@@ -63,6 +64,12 @@ final class LobbyExtras {
             if (section == Section.MUSIC) LobbyMusic.endPreview();
             stagedCard.clear();
             section = next;
+            category = switch (next) {
+                case POSES -> Category.POSE;
+                case SEALS -> Category.SEAL;
+                case ANIMATIONS -> Category.ANIMATION;
+                default -> Category.FRAME;
+            };
             page = 0;
             weekScroll = 0;
             confirm = false;
@@ -96,7 +103,7 @@ final class LobbyExtras {
         state = owner.menuState();
         if (item != null && extras().owns(item.id())) confirm = false;
         switch (section) {
-            case SHOP, TROPHIES -> shop();
+            case SHOP, POSES, SEALS, ANIMATIONS, TROPHIES -> shop();
             case MUSIC -> music();
             case DOSSIER -> dossier();
             case WEEK -> {}
@@ -189,15 +196,16 @@ final class LobbyExtras {
             });
         }
         var entries = ExtrasCatalog.ITEMS.stream().filter(entry -> switch (section) {
-                    case SHOP -> category.matches(entry);
+                    case SHOP, POSES, SEALS, ANIMATIONS -> category.matches(entry);
                     case TROPHIES -> entry.type() == ExtrasCatalog.Type.TROPHY && accepts(entry);
                     default -> false;
-                }).filter(entry -> entry.price() > 0 || extras().owns(entry.id())).toList();
+                }).filter(entry -> entry.price() > 0 || extras().owns(entry.id()))
+                .filter(entry -> SharedShop.visible("extra:" + entry.id(), extras().owns(entry.id()))).toList();
         if (!entries.contains(item)) {
             String staged = stagedCard.getOrDefault(category.name(), extras().selected(category.name()));
             item = entries.stream().filter(entry -> entry.id().equals(staged)).findFirst()
                     .orElse(entries.isEmpty() ? null : entries.get(0));
-            if (item != null && section == Section.SHOP && category.profile()) {
+            if (item != null && section.decorations() && category.profile()) {
                 stagedCard.put(category.name(), item.id());
                 page = entries.indexOf(item) / amount;
             }
@@ -207,22 +215,22 @@ final class LobbyExtras {
             var entry = entries.get(i);
             var row = (LobbyScreen.FlatButton) button(left, top + (i % amount) * 18, col, entry.name(), item == entry, true, () -> {
                 item = entry;
-                if (section == Section.SHOP && category.profile()) stagedCard.put(entry.slot(), entry.id());
+                if (section.decorations() && category.profile()) stagedCard.put(entry.slot(), entry.id());
                 confirm = false;
                 playAt = -1;
                 yaw = 0;
                 owner.rebuildExtras();
             });
             row.fit = true;
-            row.price = extras().owns(entry.id()) ? "✓" : entry.price() + (col < 136 ? "" : " ОА");
+            row.price = extras().owns(entry.id()) ? "✓" : price(entry) + (col < 136 ? "" : " ОА");
             row.m_257544_(net.minecraft.client.gui.components.Tooltip.m_257550_(Component.m_237113_(entry.name()
-                    + (entry.price() == 0 ? " · Операции недели" : " · " + entry.price() + " ОА"))));
+                    + (entry.price() == 0 ? " · Операции недели" : " · " + price(entry) + " ОА"))));
             row.locked = !entry.eligible(extras());
         }
         pages(entries.size());
         if (item == null) return;
         int x = center + 6, w = right - x;
-        boolean profile = section == Section.SHOP && category.profile();
+        boolean profile = section.decorations() && category.profile();
         int bottom = item.type() == ExtrasCatalog.Type.ROOM ? floor - 18 : floor - 37;
         if (profile) {
             var resetPreview = (LobbyScreen.FlatButton) button(x, bottom + 19, w, "Сбросить примерку", false, true, () -> {
@@ -259,8 +267,8 @@ final class LobbyExtras {
                         Component.m_237113_("Тему комнаты выбирает ведущий")));
             }
         } else if (item.eligible(extras())) {
-            var buy = (LobbyScreen.FlatButton) button(x, bottom, w, confirm ? "Подтвердить · " + item.price() + " ОА" : "Купить · " + item.price() + " ОА", confirm,
-                    state.stats().balance() >= item.price(), () -> {
+            var buy = (LobbyScreen.FlatButton) button(x, bottom, w, confirm ? "Подтвердить · " + price(item) + " ОА" : "Купить · " + price(item) + " ОА", confirm,
+                    SharedShop.balance(state.stats()) >= price(item), () -> {
                         if (confirm) send(LobbyProtocol.Action.BUY_EXTRA, 0, item.id());
                         confirm = !confirm;
                         owner.rebuildExtras();
@@ -288,9 +296,11 @@ final class LobbyExtras {
         };
     }
 
+    private static int price(ExtrasCatalog.Item item) { return SharedShop.price("extra:" + item.id(), item.price()); }
+
     private void category(int direction) {
-        var options = Category.values();
-        category = options[Math.floorMod(category.ordinal() + direction, options.length)];
+        var options = java.util.List.of(Category.FRAME, Category.BACKGROUND, Category.EMBLEM, Category.ROOM);
+        category = options.get(Math.floorMod(options.indexOf(category) + direction, options.size()));
         owner.animateExtras();
         page = 0;
         item = null;
@@ -355,9 +365,9 @@ final class LobbyExtras {
 
     void render(GuiGraphics g, int x, int y) {
         if (section.catalog()) {
-            long balance = section == Section.MUSIC ? SharedShop.balance() : state.stats().balance();
+            long balance = section == Section.MUSIC ? SharedShop.balance() : SharedShop.balance(state.stats());
             line(g, "Баланс · " + RoundPoints.format(balance), left, header, center - left - 6, LIGHT);
-            String total = "Заработано · " + RoundPoints.format(state.stats().points());
+            String total = SharedShop.label();
             if (section == Section.MUSIC && !SharedShop.status().isEmpty()) total = SharedShop.status();
             ProfileCard.fit(g, font, total, center + 6, header, right - center - 6, MUTED);
         } else line(g, switch (section) {
@@ -367,7 +377,7 @@ final class LobbyExtras {
             default -> section.label;
         }, left, header, right - left, LIGHT);
         switch (section) {
-            case SHOP, TROPHIES -> renderShop(g);
+            case SHOP, POSES, SEALS, ANIMATIONS, TROPHIES -> renderShop(g);
             case MUSIC -> renderMusic(g);
             case DOSSIER -> renderDossier(g, x, y);
             case WEEK -> renderWeek(g);
@@ -385,7 +395,7 @@ final class LobbyExtras {
         g.m_280509_(x, header + 35, right, floor - 4, 0x88000000);
         int labelY = item.type() == ExtrasCatalog.Type.ROOM && floor - top < 116 ? header + 39 : top;
         ProfileCard.fit(g, font, item.name(), x + 3, labelY, width - 6, LIGHT);
-        String status = extras().owns(item.id()) ? "Куплено" : item.eligible(extras()) ? item.price() + " ОА" : "Закрыто · " + item.price() + " ОА";
+        String status = extras().owns(item.id()) ? "Куплено" : item.eligible(extras()) ? price(item) + " ОА" : "Закрыто · " + price(item) + " ОА";
         line(g, status, x + 3, labelY + 12, width - 6, MUTED);
         if (item.type() == ExtrasCatalog.Type.TROPHY) {
             int y = wrap(g, item.condition(), x, top + 25, width, MUTED);

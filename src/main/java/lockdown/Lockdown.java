@@ -1208,7 +1208,7 @@ public final class Lockdown {
         MinecraftServer server=s.m_81377_();Round r=round(s);if(r.phase!=Phase.LOBBY)return reply(s,"Раунд уже запущен.",false);
         List<ServerPlayer> enrolled=new ArrayList<>();int survivors=0,hunters=0;for(ServerPlayer p:online(server)){Role role=r.roles.get(p.m_20148_());if(role!=null){enrolled.add(p);if(role.hunter)hunters++;else survivors++;}}
         if (r.onlineHost != null && !r.onlineHost.canStart(enrolled))
-            return reply(s, "Дождитесь полного подтверждённого состава рейтинговой очереди.", false);
+            return reply(s, "Матч недоступен. Проверьте ограничения сервиса и подтверждение состава.", false);
         var progress = WorldStats.get(server);
         for (ServerPlayer player : enrolled) {
             UUID id = player.m_20148_();
@@ -1599,7 +1599,6 @@ public final class Lockdown {
             finish(server, round, "Тренировка окончена.");
             return;
         }
-        if (round.onlineHost != null) round.onlineHost.finish(server, round, huntersWon);
         round.hunt.lighting.stop(server.m_129783_());
         round.facility.stop();
         round.exits.restoreDoors(server.m_129783_());
@@ -1622,6 +1621,7 @@ public final class Lockdown {
             stats.recordRound(id, role.hunter, won,
                     result.kills, result.died, result.completed() + (result.escaped ? 1 : 0));
         });
+        if (round.onlineHost != null) round.onlineHost.finish(server, round, huntersWon);
         releaseRoundGrabs(server, round);
         round.ticks = RoundReport.END_TICKS;
         var summary = round.report.summary(round.rules.standard());

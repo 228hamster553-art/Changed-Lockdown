@@ -17,7 +17,7 @@ import net.minecraft.util.FormattedCharSequence;
 import static lockdown.LobbyProtocol.*;
 
 public final class LobbyScreen extends Screen {
-    enum Page { PLAY, ONLINE, LOCAL, HISTORY, GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
+    enum Page { PLAY, ONLINE, LOCAL, HISTORY, GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS, ADMIN, REWARDS, NEWS }
     private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS, UPDATES }
 
     static final int LIGHT = 0xffeff2f3;
@@ -164,10 +164,22 @@ public final class LobbyScreen extends Screen {
         titleParent = parent;
     }
 
+    private final AdminPanel adminPanel = new AdminPanel(this);
+    private State sharedSource, sharedState;
+    private long sharedRevision = -1;
+    private int rewardIndex, newsIndex;
+
     boolean standalone() { return titleParent != null; }
 
     private State currentState() {
-        return standalone() ? State.EMPTY.withStats(SharedShop.stats(Stats.EMPTY)) : HealthSync.lobby;
+        var source = standalone() ? State.EMPTY : HealthSync.lobby;
+        if (!standalone() && !SharedShop.active()) return source;
+        if (source != sharedSource || sharedRevision != SharedShop.revision()) {
+            sharedSource = source;
+            sharedRevision = SharedShop.revision();
+            sharedState = source.withStats(SharedShop.stats(source.stats()));
+        }
+        return sharedState;
     }
 
     State menuState() { return state; }
@@ -217,7 +229,7 @@ public final class LobbyScreen extends Screen {
             ReleaseNotes.markSeen();
         }
         if (page == Page.ONLINE) online.tick();
-        if (standalone() || storePage() || page == Page.PROFILE) SharedShop.refresh();
+        if (standalone() || storePage() || page == Page.PROFILE || page == Page.REWARDS || page == Page.NEWS) SharedShop.refresh();
         if (!standalone() && pendingWorldAction != null && f_96541_.m_91092_() != null
                 && PlayerProgress.mode != WorldStats.Mode.UNSET && !state.joined() && state.phase() == Lockdown.Phase.LOBBY) {
             String action = pendingWorldAction;
@@ -386,12 +398,12 @@ public final class LobbyScreen extends Screen {
             case RULES -> CLASS_GRID_TOP + (FacilitySystems.supported(state.rules()) ? 6 : state.rules().standard() ? 4 : 7) * ROW + 3;
             case BANS -> classGridEnd() + ROW + 4;
             case TIMES -> 144;
-            case SHOP -> 184;
+            case SHOP, ADMIN, REWARDS, NEWS -> 184;
             case PROFILE -> 126;
             case SKINS -> 184;
             case EXTRAS -> switch (extrasSection) {
                 case WEEK -> 120;
-                case SHOP, TROPHIES, MUSIC -> 184;
+                case SHOP, POSES, SEALS, ANIMATIONS, TROPHIES, MUSIC -> 184;
                 default -> Math.min(290, Math.max(130, bottom - 65));
             };
             case SETTINGS -> switch (settings) {
@@ -431,10 +443,17 @@ public final class LobbyScreen extends Screen {
         if (chatExpanded) return;
         if (!standalone() && state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
         switch (page) {
-            case PLAY -> buildPlay();
+            case PLAY -> {
+                buildPlay();
+                if (!SharedShop.news().isEmpty()) button(second(), content - 2, half(), "Объявления", true, false,
+                        () -> navigate(Page.NEWS));
+            }
             case LOCAL -> buildLocal();
             case HISTORY -> buildHistory();
             case ONLINE -> online.build(left, content + 14, right, bottom);
+            case ADMIN -> adminPanel.build(f_96547_, left, right, content, bottom);
+            case REWARDS -> buildRewards();
+            case NEWS -> buildNews();
             case GAME -> buildGame();
             case PUBLIC, SAVED -> servers.build(page == Page.SAVED, left, content + 2, right, bottom);
             case PROFILE -> buildProfile();
@@ -466,6 +485,10 @@ public final class LobbyScreen extends Screen {
         if (standalone()) {
             entries.add(new Navigation("Профиль", page == Page.PROFILE || page == Page.HISTORY, () -> navigate(Page.PROFILE)));
             entries.add(new Navigation("Локальная игра", page == Page.LOCAL, () -> navigate(Page.LOCAL)));
+            if (SharedShop.admin()) entries.add(new Navigation("Администрирование", page == Page.ADMIN, () -> {
+                navigate(Page.ADMIN);
+                adminPanel.open();
+            }));
         }
         entries.add(new Navigation("Настройки", page == Page.SETTINGS, () -> navigate(Page.SETTINGS)));
 
@@ -580,7 +603,7 @@ public final class LobbyScreen extends Screen {
     }
 
     void rebuildExtras() {
-        if (standalone()) {
+        if (standalone() || SharedShop.active()) {
             state = currentState();
             motion.update(state, false);
         }
@@ -816,18 +839,57 @@ public final class LobbyScreen extends Screen {
         button(left, content + 19 + 2 * ROW, half(), "Мировой рейтинг", true, false, () -> openOnline(true));
         button(left, content + 19 + 3 * ROW, half(), "История матчей", true, false, () -> navigate(Page.HISTORY));
         button(left, content + 19 + 4 * ROW, half(), "Трофеи", true, false, () -> openStore(LobbyExtras.Section.TROPHIES));
+        if (SharedShop.active()) button(second(), content + 19, half(), "Подарки и операции", true, false, () -> navigate(Page.REWARDS));
+        if (!SharedShop.news().isEmpty()) button(second(), content + 19 + ROW, half(), "Объявления", true, false, () -> navigate(Page.NEWS));
+    }
+
+    private void buildRewards() {
+        var gifts = SharedShop.gifts();
+        rewardIndex = Math.min(rewardIndex, Math.max(0, gifts.size() - 1));
+        if (!gifts.isEmpty()) {
+            var gift = gifts.get(rewardIndex);
+            button(left, content + 40, half(), "Забрать", SharedShop.ready(), false, () -> SharedShop.claim(gift.id()));
+            button(left, content + 60, half(), "Следующий подарок", gifts.size() > 1, false, () -> {
+                rewardIndex = (rewardIndex + 1) % gifts.size();
+                build();
+            });
+        }
+    }
+
+    private void buildNews() {
+        var items = SharedShop.news();
+        newsIndex = Math.min(newsIndex, Math.max(0, items.size() - 1));
+        button(left, bottom - ROW, half(), "Следующее объявление", items.size() > 1, false, () -> {
+            newsIndex = (newsIndex + 1) % items.size();
+            build();
+        });
     }
 
     private int shopSkillTop() { return content + 107; }
     private boolean wideSkillBlock() { return half() >= 150; }
     private int classPreviewBottom() { return wideSkillBlock() ? bottom - 4 : shopSkillTop() - 3; }
 
+    private static int classPrice(Lockdown.Role role) { return SharedShop.price("class:" + role.id(), role.price()); }
+    private static int skinPrice(HunterSkins.Skin item) { return SharedShop.price("skin:" + item.id(), item.price()); }
+
+    private java.util.List<Lockdown.Role> shopClasses(boolean hunter) {
+        return CLASS_ORDER.stream().filter(role -> role.hunter == hunter && role.price() > 0)
+                .filter(role -> SharedShop.visible("class:" + role.id(), state.stats().unlocked(role))).toList();
+    }
+
     private void buildShop() {
         shopTabs();
         int y = content + 16 + ROW;
         int split = half() / 2;
-        button(left, y, split - 2, "Выжившие", true, !shopRole.hunter, () -> browseClasses(false, 0));
-        button(left + split + 2, y, half() - split - 2, "Охотники", true, shopRole.hunter, () -> browseClasses(true, 0));
+        var current = shopClasses(shopRole.hunter);
+        if (!current.contains(shopRole) && !current.isEmpty()) {
+            shopRole = current.get(0);
+            shopSkills.reset();
+            confirmClass = false;
+        }
+        button(left, y, split - 2, "Выжившие", !shopClasses(false).isEmpty(), !shopRole.hunter, () -> browseClasses(false, 0));
+        button(left + split + 2, y, half() - split - 2, "Охотники", !shopClasses(true).isEmpty(), shopRole.hunter, () -> browseClasses(true, 0));
+        if (current.isEmpty()) return;
         y += ROW;
         button(left, y, 18, "‹", true, false, () -> browseClasses(shopRole.hunter, -1));
         var selection = button(left + 20, y, half() - 40, shopRole.label, true, true, () -> browseClasses(shopRole.hunter, 1));
@@ -836,11 +898,11 @@ public final class LobbyScreen extends Screen {
 
         y += ROW;
         boolean owned = state.stats().unlocked(shopRole);
-        boolean affordable = state.stats().balance() >= shopRole.price();
+        boolean affordable = SharedShop.balance(state.stats()) >= classPrice(shopRole);
         if (owned) {
-            button(left, y, half(), "Куплено · " + shopRole.price() + " ОА", false, true, () -> {});
+            button(left, y, half(), "Куплено · " + classPrice(shopRole) + " ОА", false, true, () -> {});
         } else if (confirmClass) {
-            button(left, y, half() - 46, "Купить · " + shopRole.price(), affordable, true, () -> {
+            button(left, y, half() - 46, "Купить · " + classPrice(shopRole), affordable, true, () -> {
                 confirmClass = false;
                 send(Action.BUY_CLASS, shopRole.ordinal());
                 build();
@@ -850,13 +912,13 @@ public final class LobbyScreen extends Screen {
                 build();
             });
         } else {
-            var buy = button(left, y, half(), "Купить · " + shopRole.price() + " ОА", affordable, false, () -> {
+            var buy = button(left, y, half(), "Купить · " + classPrice(shopRole) + " ОА", affordable, false, () -> {
                 confirmClass = true;
                 build();
             });
             if (!affordable) buy.m_257544_(Tooltip.m_257550_(label("Недостаточно очков адаптации")));
         }
-        var toggle = (FlatButton) button(left, y + ROW, half(), "Показать базовые", true, shopSkills.includeBase(), () -> {
+        var toggle = (FlatButton) button(left, y + ROW, half(), shopSkills.includeBase() ? "Скрыть базовые навыки" : "Показать базовые навыки", true, shopSkills.includeBase(), () -> {
             shopSkills.toggle();
             build();
         });
@@ -865,7 +927,8 @@ public final class LobbyScreen extends Screen {
     }
 
     private void browseClasses(boolean hunter, int direction) {
-        var items = CLASS_ORDER.stream().filter(role -> role.hunter == hunter && role.price() > 0).toList();
+        var items = shopClasses(hunter);
+        if (items.isEmpty()) return;
         if (direction == 0 && shopRole.hunter == hunter) return;
         int index = items.indexOf(shopRole);
         shopRole = items.get(index < 0 ? 0 : Math.floorMod(index + direction, items.size()));
@@ -881,16 +944,21 @@ public final class LobbyScreen extends Screen {
             button(left, y, half(), "К выбору класса", true, false, () -> navigate(Page.CLASSES));
             return;
         }
-        String[] names = {"Классы", "Скины", "Оформление", "Трофеи", "Музыка"};
+        String[] names = {"Классы", "Скины", "Позы", "Карточки", "Печати", "Анимации", "Трофеи", "Музыка"};
         Runnable[] actions = {() -> navigate(Page.SHOP), () -> openSkins(false),
-                () -> openStore(LobbyExtras.Section.SHOP), () -> openStore(LobbyExtras.Section.TROPHIES),
+                () -> openStore(LobbyExtras.Section.POSES), () -> openStore(LobbyExtras.Section.SHOP),
+                () -> openStore(LobbyExtras.Section.SEALS), () -> openStore(LobbyExtras.Section.ANIMATIONS),
+                () -> openStore(LobbyExtras.Section.TROPHIES),
                 () -> openStore(LobbyExtras.Section.MUSIC)};
         int active = switch (page) {
             case SKINS -> 1;
             case EXTRAS -> switch (extrasSection) {
-                case TROPHIES -> 3;
-                case MUSIC -> 4;
-                default -> 2;
+                case POSES -> 2;
+                case SEALS -> 4;
+                case ANIMATIONS -> 5;
+                case TROPHIES -> 6;
+                case MUSIC -> 7;
+                default -> 3;
             };
             default -> 0;
         };
@@ -945,7 +1013,9 @@ public final class LobbyScreen extends Screen {
             confirmSkin = false;
             build();
         });
+        if (skin != null && !SharedShop.visible("skin:" + skin.id(), state.stats().unlocked(skin))) skin = null;
         for (var option : HunterSkins.forRole(skinRole)) {
+            if (!SharedShop.visible("skin:" + option.id(), state.stats().unlocked(option))) continue;
             y += ROW;
             var widget = (FlatButton) button(left, y, half(), option.label(), true, skin == option, () -> {
                 skin = option;
@@ -954,8 +1024,8 @@ public final class LobbyScreen extends Screen {
                 build();
             });
             widget.locked = !state.stats().unlocked(option);
-            widget.price = (widget.locked ? "" : "✓ ") + option.price() + (half() < 136 ? "" : " ОА");
-            widget.m_257544_(Tooltip.m_257550_(label(option.label() + " · " + option.price() + " ОА")));
+            widget.price = (widget.locked ? "" : "✓ ") + skinPrice(option) + (half() < 136 ? "" : " ОА");
+            widget.m_257544_(Tooltip.m_257550_(label(option.label() + " · " + skinPrice(option) + " ОА")));
         }
         y += ROW;
         boolean unlocked = skin == null || state.stats().unlocked(skin);
@@ -964,7 +1034,7 @@ public final class LobbyScreen extends Screen {
             button(left, y, half(), chosen ? "Выбрано" : "Выбрать", !chosen, chosen,
                     () -> send(Action.SELECT_SKIN, skin == null ? -skinRole.ordinal() - 1 : skin.id()));
         } else if (confirmSkin) {
-            button(left, y, half() - 46, "Купить · " + skin.price(), state.stats().balance() >= skin.price(), true, () -> {
+            button(left, y, half() - 46, "Купить · " + skinPrice(skin), SharedShop.balance(state.stats()) >= skinPrice(skin), true, () -> {
                 confirmSkin = false;
                 send(Action.BUY_SKIN, skin.id());
                 build();
@@ -974,7 +1044,7 @@ public final class LobbyScreen extends Screen {
                 build();
             });
         } else {
-            button(left, y, half(), "Купить · " + skin.price() + " ОА", state.stats().balance() >= skin.price(), false, () -> {
+            button(left, y, half(), "Купить · " + skinPrice(skin) + " ОА", SharedShop.balance(state.stats()) >= skinPrice(skin), false, () -> {
                 confirmSkin = true;
                 build();
             });
@@ -1727,6 +1797,38 @@ public final class LobbyScreen extends Screen {
         pose.m_85849_();
     }
 
+    private void renderRewards(GuiGraphics g) {
+        line(g, "Подарки", left, content, half(), LIGHT);
+        var gifts = SharedShop.gifts();
+        if (gifts.isEmpty()) line(g, "Нет доступных подарков", left, content + 17, half(), MUTED);
+        else if (rewardIndex < gifts.size()) {
+            var gift = gifts.get(rewardIndex);
+            line(g, gift.title(), left, content + 15, half(), LIGHT);
+            line(g, gift.points() + " ОА" + (gift.item().isEmpty() ? "" : " · " + gift.item()), left, content + 27, half(), MUTED);
+        }
+        line(g, "Операции", second(), content, half(), LIGHT);
+        int y = content + 15;
+        for (var event : SharedShop.events()) {
+            if (y + 22 > bottom) break;
+            line(g, event.title(), second(), y, half(), LIGHT);
+            line(g, event.progress() + "/" + event.goal() + " · " + event.points() + " ОА", second(), y + 11, half(), MUTED);
+            y += 28;
+        }
+    }
+
+    private void renderNews(GuiGraphics g) {
+        var items = SharedShop.news();
+        if (newsIndex >= items.size()) return;
+        var news = items.get(newsIndex);
+        line(g, news.title(), left, content, right - left, LIGHT);
+        int y = content + 16;
+        for (var row : f_96547_.m_92923_(label(news.body()), right - left)) {
+            if (y + 11 > bottom - ROW) break;
+            g.m_280649_(f_96547_, row, left, y, MUTED, false);
+            y += 11;
+        }
+    }
+
     private void renderContent(GuiGraphics graphics) {
         switch (page) {
             case PLAY -> {
@@ -1736,6 +1838,9 @@ public final class LobbyScreen extends Screen {
             }
             case LOCAL -> line(graphics, "Локальная игра", left, content, right - left, LIGHT);
             case ONLINE -> online.render(graphics);
+            case ADMIN -> adminPanel.render(graphics);
+            case REWARDS -> renderRewards(graphics);
+            case NEWS -> renderNews(graphics);
             case HISTORY -> {
                 line(graphics, "История матчей", left, content, right - left, LIGHT);
                 var matches = SharedShop.history();
@@ -1795,7 +1900,7 @@ public final class LobbyScreen extends Screen {
             case WATCH -> line(graphics, state.watchable().isEmpty() ? "Активных игроков нет" : "Выберите игрока",
                     left, content, right - left, MUTED);
             case SHOP, SKINS -> {
-                if (page == Page.SHOP) {
+                if (page == Page.SHOP && !shopClasses(shopRole.hunter).isEmpty()) {
                     graphics.m_280509_(second(), content + 35, right, classPreviewBottom(), 0x88000000);
                     line(graphics, shopRole.label, second() + 6, content + 39, half() - 12, LIGHT);
                     line(graphics, shopRole.maxHealth() + " ХП · Защита " + shopRole.protection(),
@@ -1809,16 +1914,15 @@ public final class LobbyScreen extends Screen {
                             !state.stats().extras().selected("POSE:" + shopRole.id()).isEmpty());
                     graphics.m_280618_();
                     line(graphics, "ЛКМ · вращать", second() + 6, classPreviewBottom() - 11, half() - 12, MUTED);
-                } else {
+                } else if (page == Page.SKINS) {
                     int cx = second() + half() / 2;
                     graphics.m_280509_(second(), content + 35, right, bottom - 4, 0x88000000);
                     preview.skin(graphics, skin == null ? skinRole.defaultForm() : skin.form(), cx, bottom - 19,
                             Math.min(32, half() / 4), skinYaw);
                     line(graphics, "ЛКМ · вращать", second() + 6, bottom - 15, half() - 8, MUTED);
                 }
-                line(graphics, "Баланс · " + RoundPoints.format(state.stats().balance()), left, content, half(), LIGHT);
-                line(graphics, "Заработано · " + RoundPoints.format(state.stats().points()),
-                        second(), content, half(), MUTED);
+                line(graphics, "Баланс · " + RoundPoints.format(SharedShop.balance(state.stats())), left, content, half(), LIGHT);
+                line(graphics, SharedShop.label(), second(), content, half(), MUTED);
             }
             case SETTINGS -> {
                 if (settings == Settings.UPDATES) {
@@ -1949,6 +2053,7 @@ public final class LobbyScreen extends Screen {
         mouseX /= scale;
         mouseY /= scale;
         if (!chatExpanded && state.phase() != Lockdown.Phase.COUNTDOWN && releases.wheel(mouseX, mouseY, delta)) return true;
+        if (!chatExpanded && page == Page.ADMIN && adminPanel.scroll(mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.EXTRAS && extrasPanel.scroll(mouseX, mouseY, delta)) return true;
         if (chatInput != null && mouseX >= chatLeft && mouseX < chatRight
                 && mouseY >= chatTop && mouseY < chatBottom - ROW) {
@@ -2122,7 +2227,15 @@ public final class LobbyScreen extends Screen {
         if (SharedShop.active() && action == Action.BUY_CLASS) SharedShop.buy("class:" + Lockdown.Role.values()[value].id());
         else if (SharedShop.active() && action == Action.BUY_SKIN) SharedShop.buy("skin:" + value);
         else if (SharedShop.active() && action == Action.BUY_EXTRA) SharedShop.buy("extra:" + message);
-        else if (!standalone()) HealthSync.request(action, value, message);
+        else if (SharedShop.active() && action == Action.SELECT_SKIN && (value < 0 || SharedShop.owns("skin:" + value))) {
+            var role = value < 0 ? Lockdown.Role.values()[-value - 1] : HunterSkins.byId(value).role();
+            SharedShop.equip("skin:" + role.id(), value < 0 ? "" : "skin:" + value);
+        } else if (SharedShop.active() && action == Action.EQUIP_EXTRA) {
+            var parts = message.split(" ", 2);
+            if (parts.length == 1 || SharedShop.owns("extra:" + parts[1]))
+                SharedShop.equip(parts[0], parts.length == 1 ? "" : "extra:" + parts[1]);
+            else if (!standalone()) HealthSync.request(action, value, message);
+        } else if (!standalone()) HealthSync.request(action, value, message);
         else notify("Откройте мир, чтобы применить оформление.");
     }
 

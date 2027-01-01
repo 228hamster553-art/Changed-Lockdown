@@ -30,8 +30,9 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     const setup = join(dir, 'config.json'), state = join(dir, 'rating.json');
     const names = ['Host', 'Guest', 'Other'];
     const tokens = names.map(name => name.repeat(12));
-    const config = { state, relay: { port: relayPort }, players: names.map((name, i) =>
-        ({ name, token: tokens[i], verified: i === 0 })),
+    const ownerUuid = '08d1e2d8-d269-4f6e-b156-38f995879ca4';
+    const config = { state, ownerUuid, relay: { port: relayPort }, players: names.map((name, i) =>
+        ({ name, token: tokens[i], verified: i === 0, uuid: i === 2 ? ownerUuid : undefined })),
     range: { initial: 1, everySeconds: 1, step: 200, maximum: 200 } };
     await writeFile(setup, JSON.stringify(config));
     await writeFile(state, JSON.stringify({ players: { guest: { rating: 1150, change: 0 } }, completed: {} }));
@@ -124,4 +125,62 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     assert.ok(score.rating > 1000);
     await ok(0, outcome);
     assert.equal((await ok(0, { op: 'catalog' })).rating, score.rating);
+    const list = { op: 'admin_list', tab: 'players', query: 'guest' };
+    assert.equal((await request(0, { ...list, uuid: ownerUuid })).status, 403);
+    assert.equal((await request(1, list)).status, 403);
+    assert.equal((await ok(2, list)).entries[0].balance, 200);
+    assert.equal((await ok(2, { op: 'shop' })).adminUuid, ownerUuid);
+    assert.equal((await ok(0, { op: 'shop' })).adminUuid, null);
+
+    const change = async (type, target, value) => {
+        const plan = await ok(2, { op: 'admin_preview', action: { type, target, value, reason: 'integration test' } });
+        const commit = { op: 'admin_commit', id: plan.id };
+        assert.equal((await request(0, commit)).status, 403);
+        assert.equal((await request(1, commit)).status, 403);
+        await ok(2, commit);
+        await ok(2, commit);
+        return plan;
+    };
+    const credit = await change('balance', 'guest', { points: 400 });
+    assert.match(credit.details[0], /200 → 600/);
+    assert.equal((await ok(1, { op: 'shop' })).balance, 600);
+    await change('undo', credit.id, {});
+    assert.equal((await ok(1, { op: 'shop' })).balance, 200);
+
+    const hidden = await change('catalog', 'music:friday', { price: 180, hidden: true });
+    assert.ok((await ok(0, { op: 'shop' })).music.find(song => song.id === 'friday'));
+    assert.equal((await request(1, { op: 'buy', item: 'music:friday' })).status, 409);
+    await change('undo', hidden.id, {});
+    assert.equal((await request(1, { op: 'buy', item: 'music:friday', price: '151' })).status, 409);
+    await ok(1, { op: 'buy', item: 'music:friday', price: '150' });
+    assert.equal((await ok(1, { op: 'shop' })).balance, 50);
+
+    await change('gift', 'launch', { player: '*', until: Date.now() + 60_000, points: 12, title: 'Launch' });
+    await ok(1, { op: 'claim', id: 'launch' });
+    assert.equal((await ok(1, { op: 'claim', id: 'launch' })).balance, 62);
+
+    const correction = await change('void', retry.match, {});
+    assert.ok(correction.details.some(line => line.includes('host') && line.includes('→')));
+    assert.equal((await ok(0, { op: 'catalog' })).rating, 1000);
+    await change('undo', correction.id, {});
+    assert.equal((await ok(0, { op: 'catalog' })).rating, score.rating);
+    const freeRoom = { ...heartbeat, local: 2, mode: 'FREE', public: true, map: 'b01' };
+    await ok(0, freeRoom);
+    await ok(1, { op: 'join', room: 'host.2', compat: 'test' });
+    const inAnotherLobby = await ok(1, { op: 'shop' });
+    assert.ok(inAnotherLobby.owned.includes('music:friday'));
+    await ok(0, { ...freeRoom, status: 'RUNNING', members: ['host', 'guest'] });
+    await ok(0, { ...settlement, room: 'host.2', receipt: 'ab84aadd-1388-4193-88dc-2787f1316f36',
+        rows: settlement.rows.map(row => ({ ...row, events: ['kill'] })) });
+    const afterFree = await ok(1, { op: 'shop' });
+    assert.equal(afterFree.balance, 62);
+    assert.deepEqual(afterFree.counters, inAnotherLobby.counters);
+    await ok(0, { op: 'close', room: 'host.2' });
+    await change('disable', 'FREE', { kind: 'mode', until: Date.now() + 60_000 });
+    assert.equal((await ok(0, freeRoom)).blocked, true);
+    assert.equal((await request(1, { op: 'join', room: 'host.2', compat: 'test' })).status, 409);
+
+    await change('maintenance', 'service', { enabled: true });
+    assert.equal((await ok(1, search)).maintenance, true);
+
 });

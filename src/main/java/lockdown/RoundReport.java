@@ -72,6 +72,7 @@ final class RoundReport {
         final Portrait portrait;
         final Map<RoundPoints.Task, Integer> tasks = new EnumMap<>(RoundPoints.Task.class);
         final java.util.Set<String> activity = new java.util.HashSet<>();
+        final java.util.List<String> shopEvents = new java.util.ArrayList<>();
         final java.util.Set<UUID> damaged = new java.util.HashSet<>();
         int kills, damage, points;
         boolean escaped, died;

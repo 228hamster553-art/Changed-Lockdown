@@ -28,12 +28,19 @@ final class RoundExtras {
     }
 
     static void event(MinecraftServer server, Lockdown.Round round, UUID id, String event, String detail) {
-        if (round.practice || round.report.player(id) == null) return;
+        var result = round.report.player(id);
+        if (round.practice || !round.rules.standard() || result == null) return;
+        if (round.onlineHost != null && result.shopEvents.size() < 36) {
+            String key = switch (event) {
+                case "exit" -> "doors:" + Integer.toUnsignedString(detail.hashCode(), 36);
+                case "hunter_win" -> "hunter_wins:" + detail;
+                default -> event;
+            };
+            if (key.matches("[a-z0-9_:.-]{1,70}")) result.shopEvents.add(key);
+        }
         var store = WorldStats.get(server);
-        boolean scored = round.rules.standard();
-        if (!scored && ExtrasCatalog.ARCHIVE.stream().noneMatch(entry -> entry.event().equals(event))) return;
-        if (scored) store.operations(id);
-        int points = store.event(id, scored ? round.rules.pace() : 0, event, detail);
+        store.operations(id);
+        int points = store.event(id, round.rules.pace(), event, detail);
         if (points > 0) {
             round.report.award(id, points);
             var player = Lockdown.find(server, id);

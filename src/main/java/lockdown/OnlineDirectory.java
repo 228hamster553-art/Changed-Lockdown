@@ -12,7 +12,8 @@ final class OnlineDirectory {
     record Leader(String name, int rating) {}
     record Response(Room[] rooms, Ticket connect, Ticket[] incoming, String code, String match, String[] roster,
                     boolean verified, boolean waiting, boolean ready, boolean confirmed, long since, long deadline,
-                    int rating, int rank, int change, Leader[] leaders) {}
+                    int rating, int rank, int change, Leader[] leaders,
+                    boolean maintenance, boolean blocked, String[] disabledClasses) {}
 
     static final String COMPAT = HealthSync.VERSION + "_" + DirectoryHttp.VERSION + "_"
             + DirectoryHttp.installed("changed") + "_" + DirectoryHttp.installed("changed_addon");
@@ -27,9 +28,13 @@ final class OnlineDirectory {
     }
 
     static CompletableFuture<Response> request(Map<String, ?> body) {
+        return request(body, Response.class);
+    }
+
+    static <T> CompletableFuture<T> request(Map<String, ?> body, Class<T> type) {
         if (!configured()) return CompletableFuture.failedFuture(new IllegalStateException("Настройте адрес сервиса и токен"));
         return DirectoryHttp.request(DirectoryHttp.endpoint(ServerDirectory.url(), "/v2/online"), token(), body, 256 * 1024)
-                .thenApply(raw -> DirectoryHttp.JSON.fromJson(raw, Response.class));
+                .thenApply(raw -> DirectoryHttp.JSON.fromJson(raw, type));
     }
 
     static CompletableFuture<Ticket> join(String room, String code, boolean resume) {

@@ -11,12 +11,19 @@ final class SharedShop {
         LobbyMusic.Track track() { return LobbyMusic.Track.valueOf(id.toUpperCase(java.util.Locale.ROOT)); }
     }
     record Match(String mode, boolean hunter, boolean won, int points, long date) {}
+    record Offer(int price, boolean hidden) {}
+    record Gift(String id, String title, int points, String item) {}
+    record Event(String id, String title, int goal, int progress, int points, long until) {}
+    record News(String title, String body, long from, long until) {}
     record Profile(int rounds, int survivorWins, int hunterWins, int kills, int deaths, int tasks,
-                   long points, int spent, List<String> owned, List<Song> music, List<Match> history) {}
+                   long points, int spent, List<String> owned, List<Song> music, List<Match> history,
+                   Long balance, Map<String, Offer> offers, Map<String, String> selected, Map<String, Integer> counters,
+                   List<Gift> gifts, List<Event> events, List<News> news, String adminUuid) {}
 
     private static Profile profile;
     private static boolean busy;
-    private static long next;
+    private static long next, revision;
+    static long revision() { return revision; }
     private static String status = "";
     private static final List<Song> bundled = bundled();
 
@@ -33,22 +40,60 @@ final class SharedShop {
     static List<Match> history() { return profile == null ? List.of() : profile.history; }
     static boolean active() { return OnlineDirectory.configured() && PlayerProgress.mode != WorldStats.Mode.WORLD; }
     static boolean ready() { return profile != null && !busy && status.isEmpty(); }
-    static long balance() { return profile == null ? 0 : profile.points - profile.spent; }
+    static long balance(Stats local) { return active() && profile != null ? balance() : local.balance(); }
+    static long balance() { return profile == null ? 0 : profile.balance != null ? profile.balance : profile.points - profile.spent; }
     static String status() { return status; }
+    static boolean admin() {
+        return profile != null && status.isEmpty() && profile.adminUuid != null &&
+                Minecraft.m_91087_().m_91094_().m_240411_().toString().equalsIgnoreCase(profile.adminUuid);
+    }
 
-    static Stats stats(Stats local) {
+    static List<Gift> gifts() { return profile == null || profile.gifts == null ? List.of() : profile.gifts; }
+    static List<Event> events() { return profile == null || profile.events == null ? List.of() : profile.events; }
+    static List<News> news() { return profile == null || profile.news == null ? List.of() : profile.news; }
+    static String label() {
+        if (PlayerProgress.mode == WorldStats.Mode.WORLD) return "Профиль мира";
+        return profile != null ? "Общий профиль" : "Локальный профиль";
+    }
+    static int price(String id, int local) {
+        var offer = active() && profile != null && profile.offers != null ? profile.offers.get(id) : null;
+        return offer != null ? offer.price : local;
+    }
+    static boolean visible(String id, boolean owned) {
+        var offer = active() && profile != null && profile.offers != null ? profile.offers.get(id) : null;
+        return owned || offer == null || !offer.hidden;
+    }
+
+    static Stats stats(Stats local) { return stats(local, true); }
+
+    static Stats stats(Stats local, boolean sharedBalance) {
         if (profile == null) return local;
         int owned = local.owned();
-        long skins = local.skins();
+        long skins = local.skins(), selected = local.selected();
         var counts = new HashMap<>(local.extras().counts());
         for (var role : Lockdown.Role.values()) if (owns("class:" + role.id())) owned |= role.purchaseBit();
         for (var skin : HunterSkins.ALL) if (owns("skin:" + skin.id())) skins |= skin.bit();
         for (var id : profile.owned) if (id.startsWith("extra:")) counts.put("owned:" + id.substring(6), 1);
-        var extras = new ProfileExtras(counts, local.extras().selections());
-        return new Stats(Math.max(local.rounds(), profile.rounds), Math.max(local.survivorWins(), profile.survivorWins),
-                Math.max(local.hunterWins(), profile.hunterWins), Math.max(local.kills(), profile.kills),
-                Math.max(local.deaths(), profile.deaths), Math.max(local.tasks(), profile.tasks),
-                profile.points, profile.spent, owned, skins, local.selected(), extras);
+        var choices = new HashMap<>(local.extras().selections());
+        if (profile.counters != null) profile.counters.forEach((key, count) -> counts.merge(key, count, Math::max));
+        if (profile.selected != null) {
+            for (var entry : profile.selected.entrySet()) {
+                var key = entry.getKey();
+                var item = entry.getValue();
+                if (key.startsWith("skin:")) {
+                    for (var role : Lockdown.Role.values()) if (key.equals("skin:" + role.id())) {
+                        selected &= ~HunterSkins.mask(role);
+                        for (var skin : HunterSkins.forRole(role)) if (item.equals("skin:" + skin.id())) selected |= skin.bit();
+                    }
+                } else if (item.isEmpty()) choices.remove(key);
+                else if (item.startsWith("extra:")) choices.put(key, item.substring(6));
+            }
+        }
+        var extras = new ProfileExtras(counts, choices);
+        if (!sharedBalance) return new Stats(local.rounds(), local.survivorWins(), local.hunterWins(), local.kills(),
+                local.deaths(), local.tasks(), local.points(), local.spent(), owned, skins, selected, extras);
+        return new Stats(profile.rounds, profile.survivorWins, profile.hunterWins, profile.kills,
+                profile.deaths, profile.tasks, profile.points, profile.spent, owned, skins, selected, extras);
     }
 
     static void refresh() {
@@ -56,8 +101,19 @@ final class SharedShop {
     }
 
     static void buy(String item) {
-        if (ready()) request(Map.of("op", "buy", "item", item));
+        if (!ready()) return;
+        var offer = profile.offers == null ? null : profile.offers.get(item);
+        if (offer == null) request(Map.of("op", "buy", "item", item));
+        else request(Map.of("op", "buy", "item", item, "price", Integer.toString(offer.price)));
     }
+
+    static void equip(String slot, String item) {
+        if (ready()) request(Map.of("op", "equip", "slot", slot, "item", item));
+    }
+
+    static void claim(String id) { if (ready()) request(Map.of("op", "claim", "id", id)); }
+
+    static void reload() { next = 0; refresh(); }
 
     private static void request(Map<String, String> body) {
         if (!OnlineDirectory.configured()) {
@@ -75,9 +131,13 @@ final class SharedShop {
                         status = "Магазин недоступен. Проверьте подключение и баланс.";
                     } else {
                         boolean changed = !reply.equals(profile);
+                        boolean entitlements = profile == null || !reply.owned.equals(profile.owned)
+                                || !java.util.Objects.equals(reply.selected, profile.selected)
+                                || !java.util.Objects.equals(reply.counters, profile.counters);
                         profile = reply;
+                        if (changed) revision++;
                         status = "";
-                        if (changed && PlayerProgress.mode == WorldStats.Mode.PLAYER && client.f_91074_ != null)
+                        if (changed && entitlements && PlayerProgress.mode == WorldStats.Mode.PLAYER && client.f_91074_ != null)
                             HealthSync.request(LobbyProtocol.Action.EXTRAS_SYNC, 1, "");
                     }
                     if (client.f_91080_ instanceof LobbyScreen screen) screen.rebuildExtras();

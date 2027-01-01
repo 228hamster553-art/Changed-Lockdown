@@ -30,6 +30,10 @@ final class DirectoryHttp {
         return URI.create(uri.toString().replaceAll("/+$", "") + path);
     }
 
+    static final class ServiceError extends IOException {
+        ServiceError(String message) { super(message); }
+    }
+
     static CompletableFuture<String> request(URI url, String token, Object body, int maximum) {
         var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(8))
                 .header("Accept", "application/json").header("User-Agent", "Changed-Lockdown/" + VERSION);
@@ -38,7 +42,15 @@ final class DirectoryHttp {
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.toJson(body)));
         return HTTP.sendAsync(request.build(), HttpResponse.BodyHandlers.ofInputStream()).thenApplyAsync(response -> {
             try (var stream = response.body()) {
-                if (response.statusCode() < 200 || response.statusCode() >= 300) throw new IOException("HTTP " + response.statusCode());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    String message = "Ошибка сервиса · HTTP " + response.statusCode();
+                    try {
+                        var error = JSON.fromJson(new String(stream.readNBytes(2048), StandardCharsets.UTF_8),
+                                com.google.gson.JsonObject.class);
+                        if (error != null && error.has("error")) message = error.get("error").getAsString();
+                    } catch (RuntimeException ignored) {}
+                    throw new ServiceError(message);
+                }
                 // Bound the bytes and keep the request deadline effective during body reads.
                 var bytes = stream.readNBytes(maximum + 1);
                 if (bytes.length > maximum) throw new IOException("Response too large");

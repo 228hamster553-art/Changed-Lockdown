@@ -72,3 +72,5 @@
 Обходы и связь|Lockdown.lockAccessDoors FacilitySystems.use FacilityDisplay.tick FacilitySystems.input FacilitySystems.tickGrate FacilitySystems.signal RoundHud.render
 Редактор карты|MapToolScreen.m_7856_ MapEditor.handle MapEditor.block MapEditor.capture MapLayout.m_7176_ MapExport.export MapTemplate.install B01Map.create
 Физическое лобби|LobbyScreen.buildGame InteractiveLobby.enter InteractiveLobby.block InteractiveLobby.entity InteractiveClassScreen.open Lockdown.startPractice
+Общий магазин|LobbyScreen.shopTabs LobbyExtras.shop SharedShop.buy DirectoryHttp.request PlayerProgress.receive
+Панель владельца|LobbyScreen.buildNavigation AdminPanel.refresh AdminPanel.preview AdminPanel.commit

@@ -500,7 +500,8 @@ final class LobbyRoom {
             if (member.spectator) continue;
             if (!stats.ready(id)) return "Дождитесь загрузки профиля · " + member.name;
             Team team = random ? Team.ANY : member.team;
-            var eligible = available(stats.player(id), team);
+            var published = Lockdown.round(player).onlineHost;
+            var eligible = available(stats.player(id), team).stream().filter(role -> published == null || published.allows(role)).toList();
             if (eligible.isEmpty()) return "Нет доступных классов у " + member.name + ". Проверьте запреты и выбор роли.";
             choices.put(id, eligible);
             if (eligible.stream().allMatch(role -> role.hunter)) team = Team.HUNTER;
