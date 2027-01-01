@@ -91,7 +91,7 @@ final class ReleasePanel {
         scroll = Math.min(maxScroll(), scroll);
         scroll += (target - scroll) * .28;
         int offset = (int) Math.round(scroll);
-        g.m_280588_(x, y, x + width, bottom);
+        LobbyScreen.clip(g, x, y, x + width, bottom);
         for (int i = Math.max(0, (offset - 4) / 11); i < rows.size(); i++) {
             int rowY = y + 4 + i * 11 - offset;
             if (rowY >= bottom) break;

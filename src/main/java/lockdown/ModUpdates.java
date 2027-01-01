@@ -143,7 +143,7 @@ final class ModUpdates {
     }
 
     static void reconnect(Minecraft client) {
-        if (reconnectChecked || !(client.f_91080_ instanceof net.minecraft.client.gui.screens.TitleScreen title)) return;
+        if (reconnectChecked || !(client.f_91080_ instanceof LobbyScreen title) || !title.standalone()) return;
         reconnectChecked = true;
         var file = PATH.resolve("address.txt");
         try {

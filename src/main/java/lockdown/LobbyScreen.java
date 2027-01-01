@@ -16,8 +16,8 @@ import net.minecraft.util.FormattedCharSequence;
 
 import static lockdown.LobbyProtocol.*;
 
-final class LobbyScreen extends Screen {
-    enum Page { GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
+public final class LobbyScreen extends Screen {
+    enum Page { PLAY, ONLINE, LOCAL, HISTORY, GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS }
     private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS, UPDATES }
 
     static final int LIGHT = 0xffeff2f3;
@@ -39,6 +39,16 @@ final class LobbyScreen extends Screen {
     private final ReleasePanel releases = new ReleasePanel();
     private int releasesX, releasesWidth, releasesHeight;
     private final ServerBrowser servers = new ServerBrowser(this);
+    private final OnlineScreen online = new OnlineScreen(this);
+    private int historyPage, playlistPage;
+    private float scale = 1;
+    private static float renderScale = 1;
+
+    static void clip(GuiGraphics graphics, int x, int y, int right, int bottom) {
+        graphics.m_280588_(Math.round(x * renderScale), Math.round(y * renderScale),
+                Math.round(right * renderScale), Math.round(bottom * renderScale));
+    }
+    private static String pendingWorldAction;
     private final ShopSkills shopSkills = new ShopSkills();
     private final LobbyExtras extrasPanel = new LobbyExtras(this);
     private Page extrasReturn = Page.GAME;
@@ -150,11 +160,17 @@ final class LobbyScreen extends Screen {
     }
 
     LobbyScreen(Screen parent) {
-        this(Page.PUBLIC);
+        this(Page.PLAY);
         titleParent = parent;
     }
 
-    private boolean standalone() { return titleParent != null; }
+    boolean standalone() { return titleParent != null; }
+
+    private State currentState() {
+        return standalone() ? State.EMPTY.withStats(SharedShop.stats(Stats.EMPTY)) : HealthSync.lobby;
+    }
+
+    State menuState() { return state; }
 
     LobbyScreen(Page page) {
         super(label("Changed: Lockdown"));
@@ -163,7 +179,15 @@ final class LobbyScreen extends Screen {
 
     @Override
     protected void m_7856_() {
-        state = standalone() ? State.EMPTY : HealthSync.lobby;
+        online.resetConnection();
+        int screenWidth = f_96543_, screenHeight = f_96544_;
+        scale = Math.min(1, Math.min(screenWidth / 480f, screenHeight / 330f));
+        if (scale < 1) {
+            f_96543_ = Math.round(screenWidth / scale);
+            f_96544_ = Math.round(screenHeight / scale);
+        }
+        state = currentState();
+        SharedShop.refresh();
         ReleaseNotes.refresh(f_96541_);
         ModUpdates.check(f_96541_);
         if (!initialized) {
@@ -192,7 +216,20 @@ final class LobbyScreen extends Screen {
             firstRelease = ReleaseNotes.installed();
             ReleaseNotes.markSeen();
         }
-        State incoming = standalone() ? State.EMPTY : HealthSync.lobby;
+        if (page == Page.ONLINE) online.tick();
+        if (standalone() || storePage() || page == Page.PROFILE) SharedShop.refresh();
+        if (!standalone() && pendingWorldAction != null && f_96541_.m_91092_() != null
+                && PlayerProgress.mode != WorldStats.Mode.UNSET && !state.joined() && state.phase() == Lockdown.Phase.LOBBY) {
+            String action = pendingWorldAction;
+            pendingWorldAction = null;
+            if (action.equals("create")) {
+                visibility = "public";
+                navigate(Page.CREATE);
+            } else if (action.equals("practice")) extras(LobbyExtras.Section.DOSSIER);
+            else if (action.equals("edit") && state.canEdit()) send(Action.EDIT, 0);
+        }
+        State incoming = currentState();
+        if (standalone() && incoming.stats().equals(state.stats())) incoming = state;
         if (incoming != state) {
             State previous = state;
             state = incoming;
@@ -294,6 +331,9 @@ final class LobbyScreen extends Screen {
     }
 
     private void navigate(Page target) {
+        if (page == Page.ONLINE && target != page) online.leave();
+        if (target == Page.PLAY) pendingWorldAction = null;
+        if (page == Page.EXTRAS && extrasSection == LobbyExtras.Section.MUSIC) LobbyMusic.endPreview();
         if (page != target) changePage(target == Page.CREATE);
         confirmClass = false;
         rotating = false;
@@ -337,6 +377,8 @@ final class LobbyScreen extends Screen {
         bottom = f_96544_ - 43;
         classPage = Math.min(classPage, classPages() - 1);
         int contentHeight = switch (page) {
+            case PLAY, LOCAL, HISTORY -> 154;
+            case ONLINE -> Math.min(290, Math.max(170, bottom - 65));
             case WATCH -> 153;
             case GAME, PUBLIC, SAVED -> 144;
             case CREATE -> 153;
@@ -353,7 +395,7 @@ final class LobbyScreen extends Screen {
                 default -> Math.min(290, Math.max(130, bottom - 65));
             };
             case SETTINGS -> switch (settings) {
-                case MUSIC -> 150;
+                case MUSIC -> 174;
                 case UPDATES -> 115;
                 case PALETTE -> 170;
                 case KEYS -> skillPage == 0 ? 222 : 122;
@@ -378,8 +420,8 @@ final class LobbyScreen extends Screen {
         }
 
         buildNavigation();
-        var exit = new FlatButton(menuX, bottom + 7, menuWidth, 20, "Выйти из мира", false,
-                standalone() ? this::m_7379_ : this::disconnect);
+        var exit = new FlatButton(menuX, bottom + 7, menuWidth, 20, standalone() ? "Выйти из игры" : "Выйти из мира", false,
+                standalone() ? f_96541_::m_91395_ : this::disconnect);
         exit.owner = this;
         m_142416_(exit);
         if (!chatExpanded) buildReleases();
@@ -389,6 +431,10 @@ final class LobbyScreen extends Screen {
         if (chatExpanded) return;
         if (!standalone() && state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
         switch (page) {
+            case PLAY -> buildPlay();
+            case LOCAL -> buildLocal();
+            case HISTORY -> buildHistory();
+            case ONLINE -> online.build(left, content + 14, right, bottom);
             case GAME -> buildGame();
             case PUBLIC, SAVED -> servers.build(page == Page.SAVED, left, content + 2, right, bottom);
             case PROFILE -> buildProfile();
@@ -414,8 +460,13 @@ final class LobbyScreen extends Screen {
         boolean shop = storePage();
         boolean lobbyPage = !shop && page != Page.SETTINGS && (page != Page.EXTRAS || extrasSection != LobbyExtras.Section.WEEK);
         var entries = new ArrayList<Navigation>();
-        entries.add(new Navigation("Лобби", lobbyPage, () -> navigate(standalone() ? Page.PUBLIC : Page.GAME)));
+        entries.add(new Navigation(standalone() ? "Играть" : "Лобби", lobbyPage && page != Page.PROFILE && page != Page.LOCAL,
+                this::backToPlay));
         entries.add(new Navigation("Магазин", shop, () -> navigate(Page.SHOP)));
+        if (standalone()) {
+            entries.add(new Navigation("Профиль", page == Page.PROFILE || page == Page.HISTORY, () -> navigate(Page.PROFILE)));
+            entries.add(new Navigation("Локальная игра", page == Page.LOCAL, () -> navigate(Page.LOCAL)));
+        }
         entries.add(new Navigation("Настройки", page == Page.SETTINGS, () -> navigate(Page.SETTINGS)));
 
         int step = f_96544_ < 260 ? 15 : f_96544_ < 360 ? 18 : 23;
@@ -425,7 +476,7 @@ final class LobbyScreen extends Screen {
             var button = new FlatButton(menuX, navigationY + i * step, menuWidth, step - 2,
                     entry.label(), entry.selected(), entry.action());
             button.owner = this;
-            button.f_93623_ = !standalone() || i == 0;
+            button.fit = true;
             m_142416_(button);
         }
     }
@@ -468,7 +519,7 @@ final class LobbyScreen extends Screen {
         }
     }
 
-    void addDirectoryInput(EditBox box) { m_142416_(box); }
+    void addDirectoryInput(net.minecraft.client.gui.components.AbstractWidget box) { m_142416_(box); }
 
     private void buildServerTabs() {
         int count = ServerBrowser.essential() ? 5 : 4;
@@ -483,7 +534,7 @@ final class LobbyScreen extends Screen {
                         if (tab == 4) {
                             ServerBrowser.openEssential(this);
                         } else if (tab == 3) {
-                            f_96541_.m_91152_(new OnlineScreen(this));
+                            openOnline(false);
                         } else {
                             Page target = tab == 0 ? Page.GAME : tab == 1 ? Page.PUBLIC : Page.SAVED;
                             if (target != page) navigate(target);
@@ -512,8 +563,8 @@ final class LobbyScreen extends Screen {
         send(Action.READY, 0);
     }
 
-    private String ownName() {
-        return f_96541_.f_91074_.m_36316_().getName();
+    String ownName() {
+        return f_96541_.m_91094_().m_92548_().getName();
     }
 
     private void extras(LobbyExtras.Section section) {
@@ -528,9 +579,75 @@ final class LobbyScreen extends Screen {
         navigate(Page.EXTRAS);
     }
 
-    void rebuildExtras() { build(); }
+    void rebuildExtras() {
+        if (standalone()) {
+            state = currentState();
+            motion.update(state, false);
+        }
+        build();
+    }
 
     void animateExtras() { changePage(false); }
+
+    void backToPlay() { navigate(standalone() ? Page.PLAY : Page.GAME); }
+
+    private void openOnline(boolean rating) {
+        online.open(rating);
+        navigate(Page.ONLINE);
+    }
+
+    private void buildPlay() {
+        int y = content + 18;
+        button(left, y, half(), "Найти обычный матч", OnlineDirectory.configured(), true, () -> {
+            openOnline(false);
+            online.search(false);
+        });
+        button(second(), y, half(), "Найти рейтинговый матч", OnlineDirectory.configured() && !online.free(), false, () -> {
+            openOnline(false);
+            online.search(true);
+        });
+        button(left, y + ROW, half(), "Публичные серверы", true, false, () -> navigate(Page.PUBLIC));
+        button(second(), y + ROW, half(), "Мои серверы", true, false, () -> navigate(Page.SAVED));
+        button(left, y + 2 * ROW, half(), "Каталог лобби · Войти по коду", true, false, () -> openOnline(false));
+        button(second(), y + 2 * ROW, half(), "Создать публичное лобби", true, false, () -> openWorld("create"));
+        button(second(), y + 3 * ROW, half(), online.modeLabel(), true, false, () -> {
+            online.cycleMode();
+            build();
+        });
+        if (ServerBrowser.essential()) button(left, y + 3 * ROW, half(), "Друзья в Essential", true, false,
+                () -> ServerBrowser.openEssential(this));
+        if (MatchReturn.available()) {
+            button(left, y + 4 * ROW, right - left, MatchReturn.button(), true, true, () -> {
+                openOnline(false);
+                online.resume();
+            });
+        }
+    }
+
+    private void openWorld(String action) {
+        pendingWorldAction = action;
+        f_96541_.m_91152_(new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(this));
+    }
+
+    private void buildLocal() {
+        int y = content + 18;
+        button(left, y, half(), "Открыть мир", true, true, () -> openWorld(null));
+        button(second(), y, half(), "Создать мир", true, false, () -> {
+            pendingWorldAction = null;
+            net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.m_232896_(f_96541_, this);
+        });
+        button(left, y + ROW, half(), "Тренировка", true, false, () -> openWorld("practice"));
+        button(second(), y + ROW, half(), "Строительство", true, false, () -> openWorld("edit"));
+    }
+
+    private void buildHistory() {
+        int amount = Math.max(1, (bottom - content - 38) / 17);
+        int last = Math.max(0, (SharedShop.history().size() - 1) / amount);
+        historyPage = Math.min(historyPage, last);
+        button(left, bottom - ROW, half(), "Профиль", true, false, () -> navigate(Page.PROFILE));
+        button(second(), bottom - ROW, 22, "‹", historyPage > 0, false, () -> { historyPage--; build(); });
+        button(second() + 26, bottom - ROW, 22, "›", historyPage < last, false, () -> { historyPage++; build(); });
+    }
 
     private void buildGame() {
         if (state.practice()) {
@@ -696,7 +813,9 @@ final class LobbyScreen extends Screen {
     private void buildProfile() {
         button(left, content + 19, half(), "Досье классов", true, false, () -> extras(LobbyExtras.Section.DOSSIER));
         button(left, content + 19 + ROW, half(), "Архив", true, false, () -> extras(LobbyExtras.Section.ARCHIVE));
-        button(left, content + 19 + 2 * ROW, half(), "К лобби", true, false, () -> navigate(Page.GAME));
+        button(left, content + 19 + 2 * ROW, half(), "Мировой рейтинг", true, false, () -> openOnline(true));
+        button(left, content + 19 + 3 * ROW, half(), "История матчей", true, false, () -> navigate(Page.HISTORY));
+        button(left, content + 19 + 4 * ROW, half(), "Трофеи", true, false, () -> openStore(LobbyExtras.Section.TROPHIES));
     }
 
     private int shopSkillTop() { return content + 107; }
@@ -1277,6 +1396,8 @@ final class LobbyScreen extends Screen {
             tabButton.fit = true;
         }
         int y = content + 21;
+        if (settings == Settings.MUSIC) button(second(), y + ROW, half(), "Настройки Minecraft", true, false,
+                () -> f_96541_.m_91152_(new net.minecraft.client.gui.screens.OptionsScreen(this, f_96541_.f_91066_)));
         if (settings == Settings.UPDATES) {
             var prefs = LobbyPreferences.get();
             for (boolean auto : new boolean[]{false, true}) {
@@ -1294,11 +1415,19 @@ final class LobbyScreen extends Screen {
             m_142416_(new VolumeSlider(second(), y, half(), true));
             button(left, y + ROW, half(), "Следующий трек", true, false, () -> LobbyMusic.skip(f_96541_));
             int trackY = y + 2 * ROW + 2;
-            for (LobbyMusic.Track track : LobbyMusic.Track.values()) {
+            var tracks = Arrays.stream(LobbyMusic.Track.values()).filter(LobbyMusic.Track::available).toList();
+            int amount = Math.max(1, (bottom - trackY - ROW) / ROW);
+            int last = (tracks.size() - 1) / amount;
+            playlistPage = Math.min(playlistPage, last);
+            for (var track : tracks.subList(playlistPage * amount, Math.min(tracks.size(), (playlistPage + 1) * amount))) {
                 var widget = button(left, trackY, right - left, (track.enabled() ? "✓ " : "× ") + track.title,
                         true, track.enabled(), () -> { LobbyMusic.toggle(track); build(); });
                 widget.m_257544_(Tooltip.m_257550_(label(track.enabled() ? "Убрать из плейлиста" : "Вернуть в плейлист")));
                 trackY += ROW;
+            }
+            if (last > 0) {
+                button(left, bottom - ROW, half(), "‹", playlistPage > 0, false, () -> { playlistPage--; build(); });
+                button(second(), bottom - ROW, half(), "›", playlistPage < last, false, () -> { playlistPage++; build(); });
             }
         } else if (settings == Settings.VOICE) {
             buildVoice(y);
@@ -1367,6 +1496,40 @@ final class LobbyScreen extends Screen {
 
     @Override
     public void m_88315_(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        var matrix = graphics.m_280168_();
+        matrix.m_85836_();
+        matrix.m_85841_(scale, scale, 1);
+        renderScale = scale;
+        try {
+            drawMenu(graphics, (int) (mouseX / scale), (int) (mouseY / scale), partialTick, null);
+        } finally {
+            renderScale = 1;
+            matrix.m_85849_();
+        }
+    }
+
+    public void drawConnection(GuiGraphics graphics, String message, Button cancel, int mx, int my, float delta) {
+        var matrix = graphics.m_280168_();
+        matrix.m_85836_();
+        matrix.m_85841_(scale, scale, 1);
+        renderScale = scale;
+        try {
+            drawMenu(graphics, -1, -1, delta, message);
+        } finally {
+            renderScale = 1;
+            matrix.m_85849_();
+        }
+        cancel.m_88315_(graphics, mx, my, delta);
+    }
+
+    public Button connectionButton(Runnable action) {
+        var button = new FlatButton(Math.round(second() * scale), Math.round((content + 25) * scale),
+                Math.round(half() * scale), "Отмена", false, action);
+        button.fit = true;
+        return button;
+    }
+
+    private void drawMenu(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, String connection) {
         var palette = palette();
         graphics.m_280509_(0, 0, f_96543_, f_96544_, palette.background);
         if (state.phase() == Lockdown.Phase.LOBBY || state.phase() == Lockdown.Phase.COUNTDOWN) {
@@ -1396,7 +1559,7 @@ final class LobbyScreen extends Screen {
         int end = menuX + (int) Math.ceil(titleWidth * titleScale);
         if (opening < 1) {
             graphics.m_280509_(menuX, middle, end, middle + 1, LIGHT);
-            graphics.m_280588_(menuX, middle - extent, end, middle + extent + 1);
+            LobbyScreen.clip(graphics, menuX, middle - extent, end, middle + extent + 1);
         }
         pose.m_252880_(menuX, titleY, 0);
         pose.m_85841_(titleScale, titleScale, 1);
@@ -1405,6 +1568,15 @@ final class LobbyScreen extends Screen {
         if (opening < 1) graphics.m_280618_();
         if (!chatExpanded && page == Page.PROFILE) motion.stats(graphics, second(), statsY, half(), 13, 14);
 
+        if (connection != null) {
+            line(graphics, connection, left, content + 29, half(), LIGHT);
+            for (var child : m_6702_()) {
+                if (child instanceof FlatButton button && button.m_252754_() == menuX)
+                    button.m_88315_(graphics, -1, -1, partialTick);
+            }
+            renderFooter(graphics);
+            return;
+        }
         if (!chatExpanded) {
             float progress = motion.pageProgress(content, content);
             pose.m_85836_();
@@ -1461,12 +1633,12 @@ final class LobbyScreen extends Screen {
             seeking = false;
         }
         if (noticeTicks > 0 || current == null) {
-            line(graphics, noticeTicks > 0 ? notice : state.locked() ? "" : "Esc · Закрыть меню",
+            line(graphics, noticeTicks > 0 ? notice : state.locked() || standalone() && page == Page.PLAY ? "" : "Esc · Назад",
                     left, y, right - left, noticeTicks > 0 ? palette().accent : MUTED);
             return;
         }
         int shift = Math.round(11 * LobbyTransition.ease(LobbyTransition.now() - trackAt, 260));
-        graphics.m_280588_(left, y, right, y + 10);
+        LobbyScreen.clip(graphics, left, y, right, y + 10);
         if (previousTrack != null && shift < 11) line(graphics, "♪ " + previousTrack.title, left, y - shift, right - left, MUTED);
         line(graphics, "♪ " + track.title, left, y + 11 - shift, right - left, LIGHT);
         graphics.m_280618_();
@@ -1480,6 +1652,10 @@ final class LobbyScreen extends Screen {
     }
 
     @Override public boolean m_7979_(double x, double y, int button, double dx, double dy) {
+        x /= scale;
+        y /= scale;
+        dx /= scale;
+        dy /= scale;
         if (page == Page.EXTRAS && extrasPanel.drag(button, dx)) return true;
         if (rotating && button == 0) {
             skinYaw = (skinYaw + (float) dx * 3) % 360;
@@ -1492,6 +1668,8 @@ final class LobbyScreen extends Screen {
     }
 
     @Override public boolean m_6348_(double x, double y, int button) {
+        x /= scale;
+        y /= scale;
         if (page == Page.EXTRAS && extrasPanel.release(button)) return true;
         if (button == 0 && rotating) {
             rotating = false;
@@ -1551,6 +1729,27 @@ final class LobbyScreen extends Screen {
 
     private void renderContent(GuiGraphics graphics) {
         switch (page) {
+            case PLAY -> {
+                line(graphics, "Играть", left, content, right - left, LIGHT);
+                if (MatchReturn.available()) line(graphics, MatchReturn.details(), left, content + 5 * ROW + 23, right - left, MUTED);
+                line(graphics, SharedShop.status(), left, bottom - 16, right - left, MUTED);
+            }
+            case LOCAL -> line(graphics, "Локальная игра", left, content, right - left, LIGHT);
+            case ONLINE -> online.render(graphics);
+            case HISTORY -> {
+                line(graphics, "История матчей", left, content, right - left, LIGHT);
+                var matches = SharedShop.history();
+                if (matches.isEmpty()) line(graphics, "Нет записей", left, content + 18, right - left, MUTED);
+                int amount = Math.max(1, (bottom - content - 38) / 17);
+                for (int i = 0; i < amount && historyPage * amount + i < matches.size(); i++) {
+                    var match = matches.get(historyPage * amount + i);
+                    String date = java.time.Instant.ofEpochMilli(match.date()).atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm"));
+                    line(graphics, date + " · " + RoundRules.Mode.valueOf(match.mode()).label + " · "
+                            + (match.hunter() ? "Образец" : "Выживший") + " · " + (match.won() ? "Победа" : "Поражение")
+                            + " · " + match.points() + " ОА", left, content + 18 + i * 17, right - left, LIGHT);
+                }
+            }
             case GAME -> renderGame(graphics);
             case PUBLIC, SAVED -> servers.render(graphics, page == Page.SAVED);
             case PROFILE -> ProfileCard.of(state.stats().extras()).draw(graphics, f_96547_, ownName(), left, content - 14, half(), 27);
@@ -1605,7 +1804,7 @@ final class LobbyScreen extends Screen {
                     int modelY = classPreviewBottom() - 13;
                     int modelTop = content + 63;
                     int size = Math.min(32, Math.max(9, (modelY - modelTop) / 3));
-                    graphics.m_280588_(second() + 2, modelTop, right - 2, modelY + 2);
+                    LobbyScreen.clip(graphics, second() + 2, modelTop, right - 2, modelY + 2);
                     preview.dossier(graphics, shopRole, form, second() + half() / 2, modelY, size, skinYaw,
                             !state.stats().extras().selected("POSE:" + shopRole.id()).isEmpty());
                     graphics.m_280618_();
@@ -1695,7 +1894,7 @@ final class LobbyScreen extends Screen {
             int modelBottom = Math.min(content + 106, bottom - 3 * ROW);
             int size = Math.min(20, (modelBottom - modelTop) / 3);
             if (role != null && size >= 9) {
-                graphics.m_280588_(second() + 2, modelTop, right - 2, modelBottom);
+                LobbyScreen.clip(graphics, second() + 2, modelTop, right - 2, modelBottom);
                 String form = role.hunter ? HunterSkins.form(role, state.stats(), role.defaultForm()) : "";
                 preview.dossier(graphics, role, form, right - 24, modelBottom, size, 0,
                         !state.stats().extras().selected("POSE:" + role.id()).isEmpty());
@@ -1733,7 +1932,7 @@ final class LobbyScreen extends Screen {
         }
         int index = Math.max(0, last - maxLines);
         int y = end - 4 - (last - index) * 11 + (chatScroll == 0 ? motion.chatOffset() : 0);
-        graphics.m_280588_(chatLeft, top, chatRight, end);
+        LobbyScreen.clip(graphics, chatLeft, top, chatRight, end);
         for (; index < last; index++) {
             graphics.m_280649_(f_96547_, lines.get(index), chatLeft + 7, y, LIGHT, false);
             y += 11;
@@ -1747,6 +1946,8 @@ final class LobbyScreen extends Screen {
 
     @Override
     public boolean m_6050_(double mouseX, double mouseY, double delta) {
+        mouseX /= scale;
+        mouseY /= scale;
         if (!chatExpanded && state.phase() != Lockdown.Phase.COUNTDOWN && releases.wheel(mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.EXTRAS && extrasPanel.scroll(mouseX, mouseY, delta)) return true;
         if (chatInput != null && mouseX >= chatLeft && mouseX < chatRight
@@ -1764,6 +1965,8 @@ final class LobbyScreen extends Screen {
 
     @Override
     public boolean m_6375_(double x, double y, int button) {
+        x /= scale;
+        y /= scale;
         if (state.phase() == Lockdown.Phase.COUNTDOWN) return super.m_6375_(x, y, button);
         if (rebinding == null) {
             if (button == 0 && !chatExpanded && releases.click(f_96541_, this, x, y)) return true;
@@ -1848,7 +2051,12 @@ final class LobbyScreen extends Screen {
     @Override
     public void m_7379_() {
         if (standalone()) {
-            f_96541_.m_91152_(titleParent);
+            pendingWorldAction = null;
+            if (page != Page.PLAY) backToPlay();
+            return;
+        }
+        if (page == Page.ONLINE || page == Page.HISTORY) {
+            backToPlay();
             return;
         }
         if (page == Page.EXTRAS) {
@@ -1895,7 +2103,7 @@ final class LobbyScreen extends Screen {
         m_264313_(chatInput);
     }
 
-    private void notify(String message) {
+    void notify(String message) {
         notice = message;
         noticeTicks = 120;
     }
@@ -1906,8 +2114,16 @@ final class LobbyScreen extends Screen {
         notify("Клавиша занята · " + BindingLabel.of(conflict));
     }
 
-    private static void send(Action action, int value) {
-        HealthSync.request(action, value, "");
+    private void send(Action action, int value) {
+        send(action, value, "");
+    }
+
+    void send(Action action, int value, String message) {
+        if (SharedShop.active() && action == Action.BUY_CLASS) SharedShop.buy("class:" + Lockdown.Role.values()[value].id());
+        else if (SharedShop.active() && action == Action.BUY_SKIN) SharedShop.buy("skin:" + value);
+        else if (SharedShop.active() && action == Action.BUY_EXTRA) SharedShop.buy("extra:" + message);
+        else if (!standalone()) HealthSync.request(action, value, message);
+        else notify("Откройте мир, чтобы применить оформление.");
     }
 
     private static Component label(String value) {
@@ -1920,6 +2136,7 @@ final class LobbyScreen extends Screen {
 
     Button button(int x, int y, int width, String text, boolean enabled, boolean selected, Runnable action) {
         var widget = new FlatButton(x, y, width, text, selected, action);
+        widget.fit = true;
         widget.owner = this;
         widget.f_93623_ = enabled;
         return m_142416_(widget);

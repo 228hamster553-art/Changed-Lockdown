@@ -50,6 +50,7 @@ final class LobbyExtras {
     private String route;
     private LobbyProtocol.State state = HealthSync.lobby;
     private int page, filter, weekScroll, weekMaxScroll, week = -1;
+    private SharedShop.Song song;
     private boolean confirm, rotating;
     private float yaw;
     private int left, right, center, top, amount, floor, header;
@@ -59,6 +60,7 @@ final class LobbyExtras {
 
     void select(Section next) {
         if (section != next) {
+            if (section == Section.MUSIC) LobbyMusic.endPreview();
             stagedCard.clear();
             section = next;
             page = 0;
@@ -91,14 +93,84 @@ final class LobbyExtras {
         center = (left + right) / 2;
         top = header + (section.catalog() ? 54 : 22);
         amount = Math.max(2, (floor - top - 42) / 18);
-        state = HealthSync.lobby;
+        state = owner.menuState();
         if (item != null && extras().owns(item.id())) confirm = false;
         switch (section) {
-            case SHOP, TROPHIES, MUSIC -> shop();
+            case SHOP, TROPHIES -> shop();
+            case MUSIC -> music();
             case DOSSIER -> dossier();
             case WEEK -> {}
             case ARCHIVE -> archive();
         }
+    }
+
+    private void music() {
+        var catalog = SharedShop.songs();
+        if (catalog.isEmpty()) return;
+        top = header + 35;
+        amount = Math.max(1, (floor - top - 35) / 18);
+        if (!catalog.contains(song)) song = catalog.get(0);
+        page = Math.min(page, (catalog.size() - 1) / amount);
+        for (int i = page * amount; i < Math.min(catalog.size(), (page + 1) * amount); i++) {
+            var track = catalog.get(i);
+            var row = (LobbyScreen.FlatButton) button(left, top + i % amount * 18, center - left - 6, track.title(),
+                    track.equals(song), true, () -> {
+                        LobbyMusic.endPreview();
+                        song = track;
+                        confirm = false;
+                        owner.rebuildExtras();
+                    });
+            row.price = SharedShop.owns("music:" + track.id()) ? "✓" : Integer.toString(track.price());
+            row.fit = true;
+        }
+        pages(catalog.size());
+        int x = center + 6, w = right - x;
+        var track = song.track();
+        boolean purchased = SharedShop.owns("music:" + song.id());
+        if (purchased) confirm = false;
+        String action = purchased ? (track.enabled() ? "Убрать из ротации" : "Вернуть в ротацию")
+                : (confirm ? "Подтвердить · " : "Купить · ") + song.price() + " ОА";
+        var buy = (LobbyScreen.FlatButton) button(x, floor - 18, w, action, confirm || purchased,
+                purchased || SharedShop.ready() && SharedShop.balance() >= song.price(), () -> {
+                    if (purchased) LobbyMusic.toggle(track);
+                    else if (confirm) SharedShop.buy("music:" + song.id());
+                    confirm = !purchased && !confirm;
+                    owner.rebuildExtras();
+                });
+        buy.fit = true;
+        ((LobbyScreen.FlatButton) button(x, floor - 36, w, LobbyMusic.previewing(track) ? "Остановить" : "Предпрослушать",
+                false, true, () -> { LobbyMusic.preview(track); owner.rebuildExtras(); })).fit = true;
+        link(x, floor - 54, w / 2 - 2, "Spotify", song.spotify(), "https://open.spotify.com/track/[a-zA-Z0-9]{22}");
+        link(x + w / 2 + 2, floor - 54, w / 2 - 2, "YouTube", song.youtube(), "https://www.youtube.com/watch\\?v=[a-zA-Z0-9_-]{11}");
+    }
+
+    private void link(int x, int y, int width, String label, String url, String pattern) {
+        if (url == null || !url.matches(pattern)) return;
+        ((LobbyScreen.FlatButton) button(x, y, width, label, false, true,
+                () -> net.minecraft.Util.m_137581_().m_137648_(java.net.URI.create(url)))).fit = true;
+    }
+
+    private void renderMusic(GuiGraphics g) {
+        if (song == null || SharedShop.songs().isEmpty()) {
+            line(g, SharedShop.status(), left, top, right - left, MUTED);
+            return;
+        }
+        int x = center + 6, width = right - x;
+        g.m_280509_(x, top, right, floor - 56, 0x88000000);
+        int size = Math.max(16, Math.min(64, Math.min(width - 8, floor - top - 91)));
+        int artX = x + (width - size) / 2;
+        if (song.id().equals("ludilishche")) {
+            g.m_280509_(artX, top + 3, artX + size, top + 3 + size, 0xff252c31);
+            line(g, "♪", artX + size / 2 - 3, top + size / 2, 10, LIGHT);
+        } else {
+            var art = new net.minecraft.resources.ResourceLocation("lockdown", "textures/music/" + song.id() + ".png");
+            g.m_280163_(art, artX, top + 3, 0, 0, size, size, size, size);
+        }
+        int y = top + size + 6;
+        line(g, song.artist(), x + 3, y, width - 6, MUTED);
+        ProfileCard.fit(g, font, song.title(), x + 3, y + 11, width - 6, LIGHT);
+        line(g, song.price() + " ОА · " + (SharedShop.owns("music:" + song.id()) ? "Куплено" : "Не куплено"),
+                x + 3, y + 22, width - 6, MUTED);
     }
 
     private void shop() {
@@ -119,7 +191,6 @@ final class LobbyExtras {
         var entries = ExtrasCatalog.ITEMS.stream().filter(entry -> switch (section) {
                     case SHOP -> category.matches(entry);
                     case TROPHIES -> entry.type() == ExtrasCatalog.Type.TROPHY && accepts(entry);
-                    case MUSIC -> entry.type() == ExtrasCatalog.Type.MUSIC;
                     default -> false;
                 }).filter(entry -> entry.price() > 0 || extras().owns(entry.id())).toList();
         if (!entries.contains(item)) {
@@ -284,8 +355,11 @@ final class LobbyExtras {
 
     void render(GuiGraphics g, int x, int y) {
         if (section.catalog()) {
-            line(g, "Баланс · " + RoundPoints.format(state.stats().balance()), left, header, center - left - 6, LIGHT);
-            line(g, "Заработано · " + RoundPoints.format(state.stats().points()), center + 6, header, right - center - 6, MUTED);
+            long balance = section == Section.MUSIC ? SharedShop.balance() : state.stats().balance();
+            line(g, "Баланс · " + RoundPoints.format(balance), left, header, center - left - 6, LIGHT);
+            String total = "Заработано · " + RoundPoints.format(state.stats().points());
+            if (section == Section.MUSIC && !SharedShop.status().isEmpty()) total = SharedShop.status();
+            ProfileCard.fit(g, font, total, center + 6, header, right - center - 6, MUTED);
         } else line(g, switch (section) {
             case DOSSIER -> "Досье классов";
             case WEEK -> "Операции недели";
@@ -293,7 +367,8 @@ final class LobbyExtras {
             default -> section.label;
         }, left, header, right - left, LIGHT);
         switch (section) {
-            case SHOP, TROPHIES, MUSIC -> renderShop(g);
+            case SHOP, TROPHIES -> renderShop(g);
+            case MUSIC -> renderMusic(g);
             case DOSSIER -> renderDossier(g, x, y);
             case WEEK -> renderWeek(g);
             case ARCHIVE -> renderArchive(g);
@@ -316,9 +391,9 @@ final class LobbyExtras {
             int y = wrap(g, item.condition(), x, top + 25, width, MUTED);
             line(g, Math.min(item.goal(), extras().count(item.counter())) + "/" + item.goal(), x, y + 3, width, LIGHT);
             if (y + 40 < floor - 40) ProfileCard.of(extras().equip("TITLE", item.id()).equip("EMBLEM", item.id()))
-                    .draw(g, font, client.f_91074_.m_36316_().getName(), x, y + 17, width, 24);
+                    .draw(g, font, owner.ownName(), x, y + 17, width, 24);
         } else if (item.type() == ExtrasCatalog.Type.ROOM) {
-            String label = new LobbyProtocol.RoomInfo(0, client.f_91074_.m_36316_().getName(), 2, 6, RoundRules.Mode.STANDARD,
+            String label = new LobbyProtocol.RoomInfo(0, owner.ownName(), 2, 6, RoundRules.Mode.STANDARD,
                     false, false, item.id()).title();
             int first = Math.min(top + 26, floor - 90);
             ProfileCard.room(g, font, label, "Войти", item.id(), x, first, width, false);
@@ -336,7 +411,7 @@ final class LobbyExtras {
             for (var entry : stagedCard.entrySet()) equipped = equipped.equip(entry.getKey(), entry.getValue());
             equipped = equipped.equip(item.slot(), item.id());
             var card = ProfileCard.of(equipped);
-            String name = client.f_91074_.m_36316_().getName();
+            String name = owner.ownName();
             card.draw(g, font, name, x, top + 26, width, Math.min(32, floor - top - 65));
             if (floor - top >= 126) {
                 int compact = Math.min(106, width);
@@ -405,7 +480,7 @@ final class LobbyExtras {
 
     private void renderWeek(GuiGraphics g) {
         line(g, "Обновление · " + refreshLabel(), left, top - 6, right - left, MUTED);
-        g.m_280588_(left, top + 8, right, floor);
+        LobbyScreen.clip(g, left, top + 8, right, floor);
         int y = top + 8 - weekScroll;
         for (int index : extras().operations()) {
             var op = ExtrasCatalog.OPERATIONS.get(index);
@@ -462,7 +537,7 @@ final class LobbyExtras {
         return owner.button(x, y, Math.max(1, width), name, enabled, selected, callback);
     }
 
-    private static void send(LobbyProtocol.Action action, int value, String message) { HealthSync.request(action, value, message); }
+    private void send(LobbyProtocol.Action action, int value, String message) { owner.send(action, value, message); }
 
     boolean click(double x, double y, int button) {
         rotating = button == 0 && x > center && x < right && y >= top && y < floor - 50 && (section == Section.DOSSIER

@@ -22,6 +22,15 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = "lockdown", value = Dist.CLIENT)
 public final class LobbyClient {
     private static final String CATEGORY = "key.categories.lockdown";
+
+    @SubscribeEvent
+    public static void muteVanillaMusic(net.minecraftforge.client.event.sound.PlaySoundEvent event) {
+        var sound = event.getSound();
+        if (sound == null || !sound.m_7904_().m_135827_().equals("minecraft")) return;
+        var channel = sound.m_8070_();
+        if (channel == net.minecraft.sounds.SoundSource.MUSIC || channel == net.minecraft.sounds.SoundSource.RECORDS)
+            event.setSound(null);
+    }
     static final java.util.Map<ClassSkills.Skill, KeyMapping> SKILLS = new java.util.LinkedHashMap<>();
     static {
         int[] defaults = {71, 90, 88};
@@ -148,7 +157,8 @@ public final class LobbyClient {
         Minecraft client = Minecraft.m_91087_();
         if (client.f_91074_ == null) {
             ModUpdates.reconnect(client);
-            LobbyMusic.tick(client, false);
+            LobbyMusic.tick(client, client.f_91080_ instanceof LobbyScreen
+                    || client.f_91080_ instanceof net.minecraft.client.gui.screens.ConnectScreen);
             return;
         }
 
@@ -214,25 +224,23 @@ public final class LobbyClient {
 
     @SubscribeEvent
     public static void openVoiceMenu(ScreenEvent.Opening event) {
-        if (Minecraft.m_91087_().f_91074_ == null) return;
         var screen = event.getNewScreen();
+        if (screen instanceof net.minecraft.client.gui.screens.TitleScreen title) {
+            event.setNewScreen(new LobbyScreen(title));
+            return;
+        }
+        if (screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen disconnect) {
+            var menu = new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
+            menu.notify(((lockdown.mixin.DisconnectAccessor) disconnect).lockdown$reason().getString());
+            event.setNewScreen(menu);
+            return;
+        }
+        if (Minecraft.m_91087_().f_91074_ == null) return;
         if (screen instanceof de.maxhenkel.voicechat.gui.VoiceChatScreen
                 || screen instanceof de.maxhenkel.voicechat.gui.VoiceChatSettingsScreen
                 || screen instanceof de.maxhenkel.voicechat.gui.onboarding.IntroductionOnboardingScreen) {
             event.setNewScreen(LobbyScreen.voice());
         }
-    }
-
-    @SubscribeEvent
-    public static void addDirectoryEntry(ScreenEvent.Init.Post event) {
-        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen title)) return;
-        MatchReturn.add(event, title);
-        ModUpdates.check(Minecraft.m_91087_());
-        int width = 126;
-        var button = new LobbyScreen.FlatButton(8, 8, width, "Changed: Lockdown", false,
-                () -> Minecraft.m_91087_().m_91152_(new LobbyScreen(title)));
-        button.fit = true;
-        event.addListener(button);
     }
 
     @SubscribeEvent

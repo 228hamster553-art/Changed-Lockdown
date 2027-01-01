@@ -74,8 +74,11 @@ $metadata = foreach ($mod in $embedded) {
 @{ jars = @($metadata) } | ConvertTo-Json -Depth 6 | Set-Content -Encoding ascii (Join-Path $nested 'metadata.json')
 
 $manifest = Join-Path $build 'manifest.mf'
+$music = Join-Path $classes 'assets/lockdown'
+New-Item -ItemType Directory -Force -Path $music | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools/music.json') -Destination $music
 Set-Content -LiteralPath $manifest -Encoding ascii -Value @('Manifest-Version: 1.0','MixinConfigs: lockdown.mixins.json','')
-$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.15.86-test-forge-1.20.1.jar'
+$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.15.87-test-forge-1.20.1.jar'
 & (Join-Path $JavaBin 'jar.exe') --create --file $artifact --manifest $manifest -C $classes . -C (Join-Path $PSScriptRoot 'src/main/resources') .
 if ($LASTEXITCODE) { throw 'Packaging failed.' }
 Get-Item -LiteralPath $artifact

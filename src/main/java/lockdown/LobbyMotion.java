@@ -135,7 +135,7 @@ final class LobbyMotion {
         members.entrySet().removeIf(e -> e.getValue().leaving > 0 && time - e.getValue().leaving >= 220);
         int step = state.cards().values().stream().anyMatch(ProfileCard::decorated) ? 23 : 12;
         float offset = -scroll * step;
-        g.m_280588_(x, y, x + width, y + rows * step);
+        LobbyScreen.clip(g, x, y, x + width, y + rows * step);
         for (var entry : members.entrySet()) {
             var member = entry.getValue();
             float size = member.leaving == 0 ? ease(time - member.entered, 175) : 1 - ease(time - member.leaving, 220);
@@ -238,7 +238,7 @@ final class LobbyMotion {
                 double moving = start + (target - start) * progress;
                 long base = (long) Math.floor(moving);
                 int shift = Math.round((float) (moving - base) * 9);
-                g.m_280588_(x, top, x + width, top + 9);
+                LobbyScreen.clip(g, x, top, x + width, top + 9);
                 for (int j = 0; j < 2; j++) {
                     String part = display(base + j, i);
                     g.m_280056_(font, part, x + width - font.m_92895_(part), top - shift + 9 * j, LIGHT, false);

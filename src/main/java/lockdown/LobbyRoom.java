@@ -196,6 +196,7 @@ final class LobbyRoom {
             if (Lockdown.phase(player) != Lockdown.Phase.LOBBY) return;
             var store = WorldStats.get(server);
             if (action == Action.EXTRAS_SYNC) {
+                if (value == 1 && store.ready(id)) store.connect(player);
                 store.operations(id);
                 send(player, false, "");
                 return;

@@ -55,6 +55,9 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     const heartbeat = { op: 'host', local: 1, public: false, ranked: false, mode: 'STANDARD',
         compat: 'test', version: 'test', status: 'LOBBY', capacity: 6, members: ['host'], watchable: true };
     const { code } = await ok(0, heartbeat);
+    const shop = await ok(0, { op: 'shop' });
+    assert.equal(shop.music.length, 13);
+    assert.equal((await request(0, { op: 'buy', item: 'music:friday' })).status, 409);
     assert.equal((await ok(1, { op: 'catalog' })).rooms.length, 0);
     const first = await ok(1, { op: 'join', code, compat: 'test' });
     const control = await ok(0, heartbeat);
@@ -66,6 +69,20 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     guest.socket.destroy();
     await once(host.socket, 'close');
     await ok(0, { ...heartbeat, status: 'RUNNING', members: ['host', 'guest'] });
+    const settlement = { op: 'settle', room: first.id, receipt: 'ab84aadd-1388-4193-88dc-2787f1316f35',
+        rows: ['host', 'guest'].map((id, i) => ({ id, hunter: i === 0, won: i === 0,
+            points: 200, kills: i === 0 ? 1 : 0, tasks: 0, died: i !== 0 })) };
+    assert.equal((await request(1, settlement)).status, 403);
+    await ok(0, settlement);
+    await ok(0, settlement);
+    const purchase = { op: 'buy', item: 'music:friday' };
+    await ok(0, purchase);
+    const owned = await ok(0, purchase);
+    assert.equal(owned.points, 200);
+    assert.equal(owned.spent, 150);
+    assert.deepEqual(owned.owned, ['music:friday']);
+    assert.equal(owned.history.length, 1);
+    assert.equal((await ok(1, { op: 'shop' })).owned.length, 0);
     const again = await ok(1, { op: 'join', room: first.id, resume: true, compat: 'test' });
     assert.notEqual(again.ticket, first.ticket);
     await ok(0, { op: 'close', room: first.id });

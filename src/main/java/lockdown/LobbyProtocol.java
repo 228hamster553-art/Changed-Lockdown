@@ -109,6 +109,12 @@ final class LobbyProtocol {
             return roster.size() - spectators.size();
         }
 
+        State withStats(Stats value) {
+            return new State(exists, joined, host, random, editing, locked, canEdit, operator, phase, seconds,
+                    minutes, rules, team, survivorClass, hunterClass, bans, modifiers, hostName, roster, ready,
+                    spectators, chat, generalChat, canWatch, watchable, value, notice, open, rooms, practice, cards);
+        }
+
         boolean banned(Lockdown.Role role) {
             return (bans & (1 << role.ordinal())) != 0;
         }

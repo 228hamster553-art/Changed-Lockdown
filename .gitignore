@@ -5,6 +5,7 @@
 /navigation/guide.md
 /navigation/methods.tsv
 /src/main/resources/assets/lockdown/sounds/lobby/*.ogg
+!/src/main/resources/assets/lockdown/sounds/lobby/shop_*.ogg
 __pycache__/
 *.class
 *.log

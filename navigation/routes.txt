@@ -64,7 +64,8 @@
 Операции недели|WorldStats.operations ProfileExtras.rotate ProfileExtras.event LobbyExtras.renderWeek
 Сводка релизов|LobbyScreen.buildReleases ReleaseNotes.refresh ReleasePanel.wheel ReleasePanel.click
 Каталог серверов|LobbyScreen.buildServerTabs ServerBrowser.refresh ServerBrowser.connect ServerPublication.tick
-Публичные лобби и рейтинг|LobbyScreen.buildCreate OnlineScreen.search OnlineDirectory.request OnlineHost.tick OnlineClient.connect OnlineRelay.bridge OnlineHost.finish
+Публичные лобби и рейтинг|LobbyScreen.buildPlay OnlineScreen.search OnlineDirectory.request OnlineHost.tick OnlineClient.connect OnlineRelay.bridge OnlineHost.finish
+Магазин музыки|LobbyExtras.music SharedShop.buy LobbyMusic.preview LobbyMusic.tick
 Возврат в матч|HealthSync.lobby MatchReturn.disconnected Lockdown.reserve ReturnSeat.spawn Lockdown.resume ReturnSeat.restore
 Автообновление|LobbyScreen.buildReleases ModUpdates.check ModUpdates.download UpdateScreen ModUpdates.install
 Аварии и питание|LobbyScreen.buildRules LobbyRoom.handle Lockdown.launchRound FacilitySystems.start FacilitySystems.tickEmergency FacilitySystems.tickCircuitDoors ArenaLights.apply AccessControl.setDoor ExitObjective.tick

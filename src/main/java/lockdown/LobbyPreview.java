@@ -52,6 +52,7 @@ final class LobbyPreview {
 
     private LivingEntity model(String id) {
         var client = Minecraft.m_91087_();
+        if (client.f_91073_ == null) return null;
         return models.computeIfAbsent(id, key -> {
             var form = ChangedRegistry.TRANSFUR_VARIANT.getValue(new ResourceLocation(key));
             return form == null ? null : form.ctor.get().m_20615_(client.f_91073_);
@@ -78,7 +79,12 @@ final class LobbyPreview {
     }
 
     void dossier(GuiGraphics g, Lockdown.Role role, String form, int x, int y, int size, float yaw, boolean posed) {
-        if (Minecraft.m_91087_().f_91074_ == null) return;
+        if (Minecraft.m_91087_().f_91074_ == null) {
+            String key = (posed ? "pose_" : "") + role.id();
+            if (role.hunter && !posed) key = formKey(form);
+            portrait(g, key, x, y, size, yaw);
+            return;
+        }
         var entity = role.hunter ? model(form) : humanModel();
         if (entity == null) return;
         var item = switch (role) {
@@ -98,7 +104,25 @@ final class LobbyPreview {
     }
 
     void skin(GuiGraphics g, String id, int x, int y, int size, float yaw) {
+        if (Minecraft.m_91087_().f_91073_ == null) {
+            portrait(g, formKey(id), x, y, size, yaw);
+            return;
+        }
         drawModel(g, model(id), x, y, size, yaw, 0);
+    }
+
+    private static String formKey(String form) {
+        for (var skin : HunterSkins.ALL) if (skin.form().equals(form)) return "skin_" + skin.id();
+        for (var role : Lockdown.Role.values()) if (role.hunter && role.defaultForm().equals(form)) return role.id();
+        return "mimic";
+    }
+
+    private static void portrait(GuiGraphics g, String key, int x, int y, int size, float yaw) {
+        int frame = Math.floorMod(Math.round(yaw / 30), 12);
+        int side = Math.round(size * 160f / 52);
+        var image = new ResourceLocation("lockdown", "textures/preview/" + key + ".png");
+        g.m_280411_(image, x - side / 2, y - Math.round(side * .875f), side, side,
+                frame % 4 * 160, frame / 4 * 160, 160, 160, 640, 480);
     }
 
     private void drawModel(GuiGraphics g, LivingEntity entity, int x, int y, int size, float yaw, float pitch) {

@@ -96,7 +96,7 @@ final class LobbyPreferences {
             customColor = readNumber(settings, "customColor", customColor, 0xffffff);
             customTheme = tinted(customColor);
             volume = readNumber(settings, "volume", 28, 100);
-            disabledTracks = readNumber(settings, "disabledTracks", 0, 31);
+            disabledTracks = readNumber(settings, "disabledTracks", 0, (1 << LobbyMusic.Track.values().length) - 1);
             voiceKeysConfigured = Boolean.parseBoolean(settings.getProperty("voiceKeysConfigured"));
             autoUpdate = Boolean.parseBoolean(settings.getProperty("autoUpdate"));
         } catch (IOException | IllegalArgumentException e) {

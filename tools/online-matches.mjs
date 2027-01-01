@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { relay } from './online-relay.mjs';
+import { shop } from './online-shop.mjs';
 
 const secret = (bytes = 24) => randomBytes(bytes).toString('base64url');
 const number = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -13,6 +14,7 @@ export function onlineMatches(file, httpServer) {
     const readConfig = () => file ? JSON.parse(readFileSync(file, 'utf8'))
         : JSON.parse(process.env.LOCKDOWN_ONLINE_CONFIG);
     const config = readConfig();
+    const store = shop(config.shopState || config.state + '.shop', failure);
     const range = { initial: 100, everySeconds: 15, step: 50, maximum: 600, size: 2, ...config.range };
     if (!number(range.initial, 0, 100000) || !number(range.maximum, range.initial, 100000)
         || !number(range.step, 1, 10000) || !number(range.everySeconds, 1, 3600) || !number(range.size, 2, 8))
@@ -177,6 +179,16 @@ export function onlineMatches(file, httpServer) {
         const id = account.id;
         const room = rooms.get(body.room);
         switch (body.op) {
+        case 'shop': return store.read(account);
+        case 'buy':
+            store.purchase(account, body.item);
+            return store.read(account);
+        case 'settle':
+            if (!room || room.owner !== id || room.status !== 'RUNNING') throw failure(403, 'Раунд недоступен');
+            if (room.settled && room.settled !== body.receipt) throw failure(409, 'Раунд уже учтён');
+            store.settle(room, body.receipt, body.rows, now);
+            room.settled = body.receipt;
+            return {};
         case 'catalog': return { rooms: [...rooms.values()].filter(row => row.public).map(describe), ...profile(account) };
         case 'host': {
             const { local, public: visible, mode, version, compat, status, capacity, members, watchable } = body;
@@ -191,6 +203,10 @@ export function onlineMatches(file, httpServer) {
             if (!current) current = { id: id + '.' + local, owner: id, code: secret(9), name: account.name };
             const reserved = [...matches.values()].find(m => m.room === current.id);
             if (reserved && (!account.verified || mode !== current.mode || compat !== current.compat)) cancel(reserved, true);
+            if (status === 'LOBBY' || !current.participants || current.status === 'LOBBY') {
+                current.participants = new Set(members);
+                current.settled = null;
+            }
             Object.assign(current, { public: visible === true, ranked: body.ranked === true, mode, version, compat, status,
                 capacity, members, watchable: watchable === true, expires: now + lease });
             rooms.set(current.id, current);

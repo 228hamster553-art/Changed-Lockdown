@@ -7,11 +7,14 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
+
 import net.minecraft.network.chat.Component;
 
-final class OnlineScreen extends Screen {
-    private final Screen parent;
+final class OnlineScreen {
+    private final LobbyScreen parent;
+    private net.minecraft.client.gui.Font f_96547_;
+    private int bottom;
+
     private OnlineDirectory.Room[] rooms = {};
     private OnlineDirectory.Leader[] leaders = {};
     private int mode, page, rank, rating, change, left, top, width, rows;
@@ -20,47 +23,58 @@ final class OnlineScreen extends Screen {
     private String match, notice = "", draft = "";
     private EditBox invite;
 
-    OnlineScreen(Screen parent) {
-        super(Component.m_237113_("Публичные лобби"));
+    OnlineScreen(LobbyScreen parent) {
         this.parent = parent;
+    }
+
+    void open(boolean rating) {
+        scoreboard = rating;
+        page = 0;
         if (OnlineDirectory.configured()) refresh();
         else notice = "Укажите адрес сервиса и токен в конфиге.";
     }
 
-    @Override protected void m_7856_() { layout(); }
-
-    private void layout() {
+    void build(int x, int y, int right, int floor) {
+        f_96547_ = Minecraft.m_91087_().f_91062_;
         if (invite != null) draft = invite.m_94155_();
-        m_169413_();
-        width = Math.min(440, f_96543_ - 16);
-        left = (f_96543_ - width) / 2;
-        top = 29;
-        rows = Math.max(1, (f_96544_ - 142) / 27);
+        left = x;
+        top = y;
+        width = right - left;
+        bottom = floor;
+        rows = Math.max(1, (bottom - top - (scoreboard ? 38 : 114)) / 27);
         int half = (width - 4) / 2;
-        add(left, top, half, "Каталог", true, () -> { scoreboard = false; page = 0; refresh(); layout(); });
-        add(left + half + 4, top, half, "Мировой рейтинг", true, () -> { scoreboard = true; refresh(); layout(); });
-        add(left, top + 20, width, "Режим · " + selectedMode().label, !searching, () -> {
-            mode = (mode + 1) % RoundRules.Mode.values().length;
-            layout();
-        });
-        add(left, top + 40, half, "Найти обычный матч", !searching && OnlineDirectory.configured(),
-                () -> search(false));
-        add(left + half + 4, top + 40, half, "Найти рейтинговый матч",
-                !searching && selectedMode() != RoundRules.Mode.FREE && OnlineDirectory.configured(), () -> search(true));
-        if (searching) {
-            add(left + width - 80, top + 61, 80, "Отмена", !connecting, this::cancel);
-            if (match != null) add(left + width - 174, top + 61, 89, confirmed ? "Подтверждено" : "Подтвердить",
+        if (connecting || searching) {
+            add(left + width - 80, top + 20, 80, "Отмена", true, () -> {
+                if (connecting) OnlineClient.cancel();
+                connecting = false;
+                cancel();
+            });
+            if (match != null) add(left, top + 44, half, confirmed ? "Подтверждено" : "Подтвердить",
                     !confirmed && !busy, this::accept);
-        } else {
+            return;
+        }
+        add(left, top, half, "Каталог", true, () -> { scoreboard = false; page = 0; refresh(); parent.rebuildExtras(); });
+        add(left + half + 4, top, half, "Мировой рейтинг", true, () -> { scoreboard = true; refresh(); parent.rebuildExtras(); });
+        if (!scoreboard) {
+            add(left, top + 20, width, modeLabel(), !searching, () -> {
+                cycleMode();
+                parent.rebuildExtras();
+            });
+            add(left, top + 40, half, "Найти обычный матч", !searching && OnlineDirectory.configured(),
+                    () -> search(false));
+            add(left + half + 4, top + 40, half, "Найти рейтинговый матч",
+                    !searching && !free() && OnlineDirectory.configured(), () -> search(true));
             invite = new EditBox(f_96547_, left, top + 62, width - 96, 16, Component.m_237113_("Код приглашения"));
             invite.m_94199_(32);
             invite.m_94144_(draft);
-            m_142416_(invite);
+            invite.m_94167_(draft.isEmpty() ? "Код приглашения" : null);
+            invite.m_94151_(value -> invite.m_94167_(value.isEmpty() ? "Код приглашения" : null));
+            parent.addDirectoryInput(invite);
             add(left + width - 91, top + 61, 91, "Войти по коду", !connecting && OnlineDirectory.configured(), () -> {
                 if (!invite.m_94155_().isBlank()) join("", invite.m_94155_().strip());
             });
         }
-        if (searching) invite = null;
+
         int count = scoreboard ? leaders.length : rooms.length;
         int last = Math.max(0, (count - 1) / rows);
         page = Math.min(last, page);
@@ -74,29 +88,32 @@ final class OnlineScreen extends Screen {
                         !searching && !connecting && room.compat().equals(OnlineDirectory.COMPAT) && (open || watch), () -> join(room.id(), ""));
             }
         }
-        int bottom = f_96544_ - 20;
-        add(left, bottom, 50, "Назад", true, this::m_7379_);
-        add(left + 54, bottom, 23, "‹", page > 0, () -> { page--; layout(); });
-        add(left + 81, bottom, 23, "›", page < last, () -> { page++; layout(); });
-        add(left + width - 77, bottom, 77, "Обновить", OnlineDirectory.configured(), this::refresh);
+        int footer = bottom - 18;
+        add(left, footer, 50, "Назад", true, parent::backToPlay);
+        add(left + 54, footer, 23, "‹", page > 0, () -> { page--; parent.rebuildExtras(); });
+        add(left + 81, footer, 23, "›", page < last, () -> { page++; parent.rebuildExtras(); });
+        add(left + width - 77, footer, 77, "Обновить", OnlineDirectory.configured(), this::refresh);
     }
 
-    @Override public void m_88315_(GuiGraphics graphics, int mx, int my, float tick) {
-        m_280273_(graphics);
+    void render(GuiGraphics graphics) {
         String header = scoreboard ? "Мировой рейтинг · " + rating + " · место " + (rank == 0 ? "—" : rank)
                 + (change == 0 ? "" : " · " + (change > 0 ? "+" : "") + change) : "Публичные лобби";
-        line(graphics, header, 11, width, LobbyScreen.LIGHT);
+        line(graphics, header, top - 13, width, LobbyScreen.LIGHT);
+        if (connecting) {
+            line(graphics, "Подключение через ретранслятор…", top + 24, width - 85, LobbyScreen.LIGHT);
+            return;
+        }
         if (searching) {
             long seconds = Math.max(0, (System.currentTimeMillis() - started) / 1000);
             String label = match == null ? "Поиск · " + seconds + " с" : "Матч найден · "
                     + Math.max(0, (deadline - System.currentTimeMillis() + 999) / 1000) + " с";
-            line(graphics, label, top + 66, width - 176, LobbyScreen.LIGHT);
-        } else if (invite != null && invite.m_94155_().isBlank() && !invite.m_142518_()) {
-            ProfileCard.fit(graphics, f_96547_, "Код приглашения", left + 4, top + 66, width - 105, LobbyScreen.MUTED);
+            line(graphics, label, top + 24, width - 85, LobbyScreen.LIGHT);
+            line(graphics, notice, top + 67, width, LobbyScreen.MUTED);
+            return;
         }
-        line(graphics, notice, top + 83, width, LobbyScreen.MUTED);
+        line(graphics, notice, top + (scoreboard ? 22 : 83), width, LobbyScreen.MUTED);
         for (int i = page * rows; i < Math.min((scoreboard ? leaders.length : rooms.length), (page + 1) * rows); i++) {
-            int y = top + 95 + (i % rows) * 27;
+            int y = top + (scoreboard ? 22 : 95) + (i % rows) * 27;
             graphics.m_280509_(left - 3, y, left + width + 3, y + 25, 0xd2171c20);
             if (scoreboard) {
                 line(graphics, (i + 1) + ". " + leaders[i].name() + " · " + leaders[i].rating(), y + 8, width, LobbyScreen.LIGHT);
@@ -114,7 +131,7 @@ final class OnlineScreen extends Screen {
                         y + 14, width - 89, LobbyScreen.MUTED);
             }
         }
-        super.m_88315_(graphics, mx, my, tick);
+
     }
 
     private void line(GuiGraphics graphics, String text, int y, int maximum, int color) {
@@ -122,13 +139,16 @@ final class OnlineScreen extends Screen {
     }
 
     private void add(int x, int y, int w, String text, boolean enabled, Runnable callback) {
-        var button = new LobbyScreen.FlatButton(x, y, w, text, enabled, callback);
-        button.f_93623_ = enabled;
-        button.fit = true;
-        m_142416_(button);
+        parent.button(x, y, w, text, enabled, false, callback);
     }
 
     private RoundRules.Mode selectedMode() { return RoundRules.Mode.values()[mode]; }
+
+    String modeLabel() { return "Режим · " + selectedMode().label; }
+
+    boolean free() { return selectedMode() == RoundRules.Mode.FREE; }
+
+    void cycleMode() { mode = (mode + 1) % RoundRules.Mode.values().length; }
 
     private void refresh() {
         call(OnlineDirectory.request(Map.of("op", "catalog")), response -> {
@@ -143,7 +163,8 @@ final class OnlineScreen extends Screen {
         });
     }
 
-    private void search(boolean rated) {
+    void search(boolean rated) {
+        if (rated && selectedMode() == RoundRules.Mode.FREE) mode = RoundRules.Mode.STANDARD.ordinal();
         searching = true;
         ranked = rated;
         started = System.currentTimeMillis();
@@ -151,10 +172,10 @@ final class OnlineScreen extends Screen {
         confirmed = false;
         pollAt = 0;
         notice = "";
-        layout();
+        parent.rebuildExtras();
     }
 
-    @Override public void m_86600_() {
+    void tick() {
         if (!searching || busy || connecting || System.nanoTime() < pollAt) return;
         pollAt = System.nanoTime() + 1_500_000_000L;
         call(OnlineDirectory.request(Map.of("op", ranked && match != null ? "status" : "search",
@@ -172,9 +193,11 @@ final class OnlineScreen extends Screen {
         deadline = response.deadline();
         if (response.since() > 0) started = response.since();
         if (response.ready()) {
+            connecting = true;
             OnlineDirectory.request(Map.of("op", "connect", "match", match))
                     .whenComplete((result, error) -> Minecraft.m_91087_().execute(() -> {
-                        if (!searching || connecting) return;
+                        if (!searching || !connecting) return;
+                        connecting = false;
                         if (error == null && result.connect() != null) connect(result.connect());
                         else notice = "Бронирование недоступно";
                     }));
@@ -186,43 +209,52 @@ final class OnlineScreen extends Screen {
     }
 
     private void cancel() {
+        connecting = false;
         searching = false;
         match = null;
         notice = "";
         if (ranked) OnlineDirectory.request(Map.of("op", "cancel"));
-        layout();
+        parent.rebuildExtras();
     }
 
     private void join(String room, String code) {
         connecting = true;
-        OnlineClient.join(this, room, code, false, this::connectionError);
-        layout();
+        OnlineClient.join(parent, room, code, false, this::connectionError);
+        parent.rebuildExtras();
     }
 
     private void connect(OnlineDirectory.Ticket ticket) {
         searching = false;
         connecting = true;
         notice = "Подключение через ретранслятор…";
-        OnlineClient.connect(this, ticket, this::connectionError);
+        OnlineClient.connect(parent, ticket, this::connectionError);
+        parent.rebuildExtras();
     }
 
-    private void connectionError(String error) { connecting = false; notice = error; layout(); }
+    void connectionError(String error) { connecting = false; notice = error; parent.rebuildExtras(); }
 
     private void call(CompletableFuture<OnlineDirectory.Response> request, Consumer<OnlineDirectory.Response> success) {
         busy = true;
         request.whenComplete((response, failure) -> Minecraft.m_91087_().execute(() -> {
             busy = false;
-            if (Minecraft.m_91087_().f_91080_ != this) return;
+            if (Minecraft.m_91087_().f_91080_ != parent) return;
             if (failure == null && response != null) success.accept(response);
             else notice = "Общий сервис недоступен. Проверьте конфиг.";
-            layout();
+            parent.rebuildExtras();
         }));
     }
 
-    @Override public void m_7379_() {
+    void leave() {
+        if (connecting) OnlineClient.cancel();
+        connecting = false;
         if (searching) cancel();
-        Minecraft.m_91087_().m_91152_(parent);
     }
 
-    @Override public boolean m_7043_() { return false; }
+    void resume() {
+        connecting = true;
+        parent.rebuildExtras();
+        MatchReturn.resume(parent, this::connectionError);
+    }
+
+    void resetConnection() { connecting = false; }
 }

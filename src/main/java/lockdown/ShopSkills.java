@@ -64,7 +64,7 @@ final class ShopSkills {
         }
         g.m_280509_(x, top, right, bottom, 0xc018191b);
         g.m_280509_(split, top, split + 1, bottom, 0x568b989e);
-        g.m_280588_(x, top, split, bottom);
+        LobbyScreen.clip(g, x, top, split, bottom);
         for (Group group : groups) {
             var pose = g.m_280168_();
             float scale = Math.min(1, (split - x - 8) / (float) font.m_92895_(group.label));
@@ -83,7 +83,7 @@ final class ShopSkills {
             g.m_280411_(texture, icon.x + 1, y + 1, 13, 13, 0, 0, 16, 16, 16, 16);
         }
         g.m_280618_();
-        g.m_280588_(split + 1, top, right, bottom);
+        LobbyScreen.clip(g, split + 1, top, right, bottom);
         var title = wrap(font, active == null ? "Нет навыков" : active.title());
         var detail = wrap(font, active == null ? "" : active.detail());
         int y = top + 4 - textScroll;
