@@ -74,6 +74,6 @@
 Физическое лобби|LobbyScreen.buildGame InteractiveLobby.enter InteractiveLobby.block InteractiveLobby.entity InteractiveClassScreen.open Lockdown.startPractice
 Общий магазин|LobbyScreen.shopTabs LobbyExtras.shop SharedShop.buy DirectoryHttp.request PlayerProgress.receive
 Панель владельца|LobbyScreen.buildNavigation AdminPanel.refresh AdminPanel.preview AdminPanel.commit
-Модовые сохранения|WorldStats.connect PlayerProgress.receive ShopProof.issue WorldStats.confirm ShopProof.redeem
+Модовые сохранения|WorldStats.connect PlayerProgress.receive ShopProof.issue WorldStats.confirm ShopProof.redeem WorldStats.openSharedRound WorldStats.finishSharedRound WorldStats.flushSharedRounds
 Бег|RunClient.held RunClient.steer Stamina.update Stamina.runningCost RunAnimation.apply
-Оформление Minecraft|LobbyClient.openVoiceMenu VanillaSettingsScreen.m_7856_ ScreenTheme.background ScreenTheme.widget
+Оформление Minecraft|LobbyClient.openVoiceMenu VanillaSettingsScreen.navigate VanillaSettingsScreen.m_88315_ ScreenTheme.background ScreenTheme.widget SettingsScissorMixin.lockdown$left

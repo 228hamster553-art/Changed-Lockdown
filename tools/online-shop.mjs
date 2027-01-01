@@ -60,7 +60,7 @@ export function shop(file, failure) {
     let store = { profiles: {}, receipts: {} };
     try { store = JSON.parse(readFileSync(file, 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    for (const key of ['catalog', 'verified', 'disabled', 'gifts', 'events', 'news', 'voided', 'audit', 'rounds'])
+    for (const key of ['catalog', 'verified', 'disabled', 'gifts', 'events', 'news', 'voided', 'audit', 'rounds', 'profileSessions'])
         store[key] ??= {};
 
     function save(next) {
@@ -141,6 +141,30 @@ export function shop(file, failure) {
         save(next);
     }
 
+    function rememberSession(account, world, session, player, now) {
+        const next = structuredClone(store);
+        for (const [key, row] of Object.entries(next.profileSessions)) {
+            if (row.until <= now) delete next.profileSessions[key];
+        }
+        next.profileSessions[session] = { host: account.id, world, player, until: now + 30 * 24 * 60 * 60 * 1000 };
+        save(next);
+    }
+
+    function settleProfileRound(account, world, round, now) {
+        const { receipt, mode, map, rows } = round;
+        const prior = Object.hasOwn(store.receipts, receipt) ? store.receipts[receipt] : null;
+        if (prior === account.id) return;
+        if (prior || !Array.isArray(rows) || rows.length < 2 || rows.length > 20)
+            throw failure(400, 'Некорректный состав');
+        if (rows.some(row => {
+            const grant = row && Object.hasOwn(store.profileSessions, row.session)
+                ? store.profileSessions[row.session] : null;
+            return !grant || grant.until <= now || grant.host !== account.id || grant.world !== world || grant.player !== row.id;
+        })) throw failure(403, 'Участники не подтвердили модовые профили в этом мире');
+        const results = rows.map(({ session, ...result }) => result);
+        settle({ owner: account.id, map, mode, participants: new Set(results.map(row => row.id)) }, receipt, results, now);
+    }
+
     function settle(room, receipt, rows, now) {
         if (!/^[0-9a-f-]{36}$/.test(receipt) || !Array.isArray(rows) || rows.length < 2 || rows.length > 20
                 || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row =>
@@ -206,5 +230,5 @@ export function shop(file, failure) {
                 .map(([id, row]) => ({ id, ...row, progress: player.counters['operation:' + id] || 0 })) };
     }
 
-    return { purchase, settle, read, equip, claim, balance, profile, offer, prices, snapshot: () => store, save };
+    return { purchase, settle, settleProfileRound, rememberSession, read, equip, claim, balance, profile, offer, prices, snapshot: () => store, save };
 }

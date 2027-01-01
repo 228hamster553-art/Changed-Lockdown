@@ -18,8 +18,6 @@ public final class OnlineHost {
     private static final Map<MinecraftServer, Integer> PORTS = new ConcurrentHashMap<>();
     private record Admission(MinecraftServer server, int room, String name, Socket local) {}
     private record Result(String id, boolean hunter, boolean won) {}
-    private record Summary(String id, boolean hunter, boolean won, int points, int kills, int tasks, boolean died, List<String> events) {}
-    private String receipt;
     private final int room;
     private String visibility;
     private final String owner;
@@ -131,7 +129,7 @@ public final class OnlineHost {
             }));
     }
 
-    private static String mapId(MinecraftServer server) {
+    static String mapId(MinecraftServer server) {
         if (AccessControl.get(server.m_129783_()).isB01()) return "b01";
         String id = server.m_129910_().m_5462_().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]+", "_");
         return id.length() > 48 ? id.substring(0, 48) : id.isEmpty() ? "custom" : id;
@@ -189,7 +187,6 @@ public final class OnlineHost {
     }
 
     void launch(MinecraftServer server, Lockdown.Round round) {
-        receipt = UUID.randomUUID().toString();
         if (!visibility.equals("ranked") || match == null) return;
         var names = Lockdown.online(server).stream().filter(p -> round.roles.containsKey(p.m_20148_())).map(OnlineHost::name).toList();
         if (!roster.equals(Set.copyOf(names))) return;
@@ -198,17 +195,6 @@ public final class OnlineHost {
     }
 
     void finish(MinecraftServer server, Lockdown.Round round, boolean huntersWon) {
-        if (receipt != null && WorldStats.get(server).mode() == WorldStats.Mode.MOD) {
-            var rows = round.roles.entrySet().stream().map(entry -> {
-                var stats = round.report.player(entry.getKey());
-                boolean hunter = entry.getValue().hunter;
-                return new Summary(stats.name.toLowerCase(Locale.ROOT), hunter,
-                        hunter == huntersWon && !round.abandoned.contains(entry.getKey()), stats.points,
-                        stats.kills, stats.completed() + (stats.escaped ? 1 : 0), stats.died, List.copyOf(stats.shopEvents));
-            }).toList();
-            OnlineDirectory.request(Map.of("op", "settle", "room", key(), "receipt", receipt, "rows", rows));
-        }
-        receipt = null;
         var launch = started;
         started = null;
         if (launch == null) return;
@@ -223,7 +209,6 @@ public final class OnlineHost {
     }
 
     void abort() {
-        receipt = null;
         var launch = started;
         started = null;
         if (launch != null) launch.request().handle((response, error) -> null)

@@ -356,6 +356,7 @@ public final class Lockdown {
         final LobbyRoom room;
         ArenaInstance arena = ArenaInstance.BASE;
         OnlineHost onlineHost;
+        WorldStats.SharedRound sharedRound;
 
         Round(LobbyRoom room) { this.room = room; }
         final Map<UUID, EditorSession> editors = new HashMap<>();
@@ -1421,6 +1422,7 @@ public final class Lockdown {
     }
 
     private static void launchRound(MinecraftServer server, Round round) {
+        round.sharedRound = WorldStats.get(server).openSharedRound(round);
         if (round.onlineHost != null) round.onlineHost.launch(server, round);
         AccessControl.closeDoors(server, round.arena);
         FloorLootSpawns.reset(server, true, round.arena);
@@ -1641,6 +1643,7 @@ public final class Lockdown {
             stats.recordRound(id, role.hunter, won,
                     result.kills, result.died, result.completed() + (result.escaped ? 1 : 0));
         });
+        stats.finishSharedRound(round, huntersWon);
         if (round.onlineHost != null) round.onlineHost.finish(server, round, huntersWon);
         releaseRoundGrabs(server, round);
         round.ticks = RoundReport.END_TICKS;

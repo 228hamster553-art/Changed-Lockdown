@@ -1,6 +1,5 @@
 package lockdown;
 
-import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import java.util.Locale;
 import java.util.HashMap;
@@ -56,7 +55,7 @@ public final class RoundHud {
         }
     }
 
-    private static boolean restrictView() {
+    private static boolean hidePlayerList() {
         var lobby = HealthSync.lobby;
         return !lobby.editing() && (lobby.locked() || lobby.phase() != Lockdown.Phase.LOBBY);
     }
@@ -77,7 +76,7 @@ public final class RoundHud {
             event.setCanceled(true);
             return;
         }
-        if (id.equals(VanillaGuiOverlay.PLAYER_LIST.id()) && restrictView()) {
+        if (id.equals(VanillaGuiOverlay.PLAYER_LIST.id()) && hidePlayerList()) {
             event.setCanceled(true);
             return;
         }
@@ -163,17 +162,6 @@ public final class RoundHud {
         var client = Minecraft.m_91087_();
         var player = client.f_91074_;
         if (player == null) return;
-        if (event.phase == TickEvent.Phase.START && restrictView()) {
-            var options = client.f_91066_;
-            while (options.f_92103_.m_90859_()) {
-                // Consume queued perspective changes before Minecraft handles them.
-            }
-            if (options.m_92176_() != CameraType.FIRST_PERSON) {
-                options.m_92157_(CameraType.FIRST_PERSON);
-                client.f_91063_.m_109106_(client.m_91288_());
-                client.f_91060_.m_109826_();
-            }
-        }
         if (!HealthSync.clientProfile().enabled()) return;
         if (event.phase == TickEvent.Phase.START) {
             var hotbarKeys = client.f_91066_.f_92056_;

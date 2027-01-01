@@ -33,7 +33,7 @@ final class ShopProof {
         }
     }
 
-    private static <T> CompletableFuture<T> request(Map<String, String> body, Class<T> type) {
+    private static <T> CompletableFuture<T> request(Map<String, ?> body, Class<T> type) {
         if (!OnlineDirectory.configured()) return CompletableFuture.failedFuture(new IllegalStateException("Shop offline"));
         return DirectoryHttp.request(DirectoryHttp.endpoint(ServerDirectory.url(), "/v2/online"), OnlineDirectory.token(),
                 body, 64 * 1024).thenApply(json -> DirectoryHttp.JSON.fromJson(json, type));
@@ -43,9 +43,9 @@ final class ShopProof {
         return request(Map.of("op", "shop_ticket", "session", session.toString(), "player", player.toString()), Ticket.class).thenApply(Ticket::proof);
     }
 
-    static CompletableFuture<Stats> redeem(String token, UUID session, UUID player, String name) {
+    static CompletableFuture<Stats> redeem(String token, UUID session, UUID player, String name, UUID world) {
         return request(Map.of("op", "shop_redeem", "proof", token, "session", session.toString(),
-                "player", player.toString(), "name", name), Profile.class).thenApply(Profile::stats);
+                "player", player.toString(), "name", name, "world", world.toString()), Profile.class).thenApply(Profile::stats);
     }
 
     private ShopProof() {}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
@@ -31,8 +32,9 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     const names = ['Host', 'Guest', 'Other'];
     const tokens = names.map(name => name.repeat(12));
     const ownerUuid = '08d1e2d8-d269-4f6e-b156-38f995879ca4';
+    const playerUuids = [randomUUID(), randomUUID(), ownerUuid];
     const config = { state, ownerUuid, relay: { port: relayPort }, players: names.map((name, i) =>
-        ({ name, token: tokens[i], verified: i === 0, uuid: i === 2 ? ownerUuid : undefined })),
+        ({ name, token: tokens[i], verified: i === 0, uuid: playerUuids[i] })),
     range: { initial: 1, everySeconds: 1, step: 200, maximum: 200 } };
     await writeFile(setup, JSON.stringify(config));
     await writeFile(state, JSON.stringify({ players: { guest: { rating: 1150, change: 0 } }, completed: {} }));
@@ -193,6 +195,25 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     assert.equal((await ok(0, freeRoom)).blocked, true);
     assert.equal((await request(1, { op: 'join', room: 'host.2', compat: 'test' })).status, 409);
 
+    const world = randomUUID();
+    const localRows = await Promise.all(settlement.rows.map(async (row, player) => {
+        const session = randomUUID();
+        const { proof } = await ok(player, { op: 'shop_ticket', session });
+        await ok(0, { op: 'shop_redeem', session, proof, player: playerUuids[player], world });
+        return { ...row, session };
+    }));
+    const local = { op: 'profile_round', world, round: { receipt: randomUUID(), mode: 'STANDARD', map: 'b01', rows: localRows } };
+    assert.equal((await request(1, local)).status, 403);
+    assert.equal((await request(0, { ...local, world: randomUUID() })).status, 403);
+    assert.equal((await request(0, { ...local, round: { ...local.round,
+        rows: [localRows[0], { ...localRows[1], session: localRows[0].session }] } })).status, 403);
+    await ok(0, local);
+    await ok(0, local);
+    const settledLocal = await ok(1, { op: 'shop' });
+    assert.equal(settledLocal.balance, 262);
+    assert.equal(settledLocal.rounds, afterFree.rounds + 1);
+    assert.ok(settledLocal.owned.includes('music:friday'));
+    assert.equal((await ok(0, { op: 'catalog' })).rating, score.rating);
     await change('maintenance', 'service', { enabled: true });
     assert.equal((await ok(1, search)).maintenance, true);
 

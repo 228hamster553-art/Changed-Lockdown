@@ -24,29 +24,35 @@ public final class RunAnimation {
 
     private static final class Motion {
         int tick = -1;
-        double distance, step, yaw, turn;
-        boolean ground;
+        double phase, phaseStep, yaw;
+        float turn;
+        boolean heading;
+        boolean ground, airborne;
         int landed = -100;
         float speed, running;
 
-        void update(Player player) {
+        void update(Player player, float walkStride, float runStride) {
             if (tick == player.f_19797_) return;
             tick = player.f_19797_;
             double dx = player.m_20185_() - player.f_19790_;
             double dz = player.m_20189_() - player.f_19792_;
-            step = Math.hypot(dx, dz);
+            double step = Math.hypot(dx, dz);
             if (step > 1 || step < .001) step = 0;
             if (step > 0) {
                 double next = Math.atan2(-dx, dz);
-                turn = Math.IEEEremainder(next - yaw, Math.PI * 2);
+                float delta = heading ? (float) Math.IEEEremainder(next - yaw, Math.PI * 2) : 0;
+                turn += (delta - turn) * .55f;
                 yaw = next;
-            } else turn = 0;
+            } else turn *= .52f;
+            heading = step > 0;
             boolean grounded = player.m_20096_();
-            if (grounded && !ground) landed = tick;
+            if (grounded && !ground && tick > 1 && airborne) landed = tick;
+            airborne = !grounded;
             ground = grounded;
-            if (ground) distance += step;
-            speed += ((float) Math.min(1, step * 20 / 4) - speed) * .45f;
+            speed += ((float) Math.min(1, step * 20 / 3.9) - speed) * .45f;
             running += ((player.m_20142_() ? 1f : 0f) - running) * .4f;
+            phaseStep = ground ? step / (walkStride + (runStride - walkStride) * running) : 0;
+            phase = (phase + phaseStep) % 1;
         }
     }
 
@@ -146,20 +152,24 @@ public final class RunAnimation {
         }
         var animations = clips.computeIfAbsent(form.getFormId(), RunAnimation::load);
         if (animations.isEmpty()) return;
-        var motion = motions.computeIfAbsent(player, key -> new Motion());
-        motion.update(player);
-        if (!motion.ground) return;
-        float partial = client.m_91296_();
-        double distance = motion.distance - motion.step * (1 - partial);
         var walk = animations.get("walk");
         var run = animations.get("run");
-        if (walk != null) walk.apply(root, (float) (distance / walk.stride % 1) * walk.length, motion.speed, false);
-        if (run != null) run.apply(root, (float) (distance / run.stride % 1) * run.length, motion.speed * motion.running, false);
+        float walkStride = walk == null ? 3f : walk.stride;
+        float runStride = run == null ? walkStride : run.stride;
+        var motion = motions.computeIfAbsent(player, key -> new Motion());
+        motion.update(player, walkStride, runStride);
+        if (!motion.ground) return;
+        float partial = client.m_91296_();
+        float phase = (float) ((1 + motion.phase - motion.phaseStep * (1 - partial)) % 1);
+        // Keep both clips on the same foot phase. A faster sprint advances the phase by distance,
+        // including the landing boost, without restarting the current step.
+        if (walk != null) walk.apply(root, phase * walk.length, motion.speed, false);
+        if (run != null) run.apply(root, phase * run.length, motion.speed * motion.running, false);
         var turn = animations.get(motion.turn > 0 ? "turn_right" : "turn_left");
         if (turn != null) turn.apply(root, turn.length * .5f, (float) Math.min(1, Math.abs(motion.turn) / .55), true);
         var land = animations.get("land");
         float age = (motion.tick - motion.landed + partial) / 20;
-        if (land != null && age < land.length) land.apply(root, age, 1, true);
+        if (land != null && age >= 0 && age < land.length) land.apply(root, age, 1, true);
     }
 
     private RunAnimation() {}

@@ -204,12 +204,15 @@ public final class LobbyClient {
         }
         boolean menu = client.f_91080_ instanceof LobbyScreen
                 && (state.phase() == Lockdown.Phase.LOBBY || state.phase() == Lockdown.Phase.COUNTDOWN);
-        if (!menu) LobbyBackground.stop();
+        boolean themedMenu = client.f_91080_ instanceof VanillaSettingsScreen
+                || client.f_91073_ == null && ScreenTheme.menu(client.f_91080_);
+        if (!menu && !themedMenu) LobbyBackground.stop();
         LobbyMusic.tick(client, menu);
     }
 
     @SubscribeEvent
     public static void openVoiceMenu(ScreenEvent.Opening event) {
+        if (VanillaSettingsScreen.navigate(event)) return;
         var screen = event.getNewScreen();
         if (screen instanceof net.minecraft.client.gui.screens.TitleScreen title) {
             event.setNewScreen(new LobbyScreen(title));

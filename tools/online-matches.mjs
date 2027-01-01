@@ -277,6 +277,10 @@ export function onlineMatches(file, httpServer) {
             if (!ticket || ticket.until <= now || ticket.session !== body.session || ticket.player !== body.player
                     || body.name != null && ticket.name !== body.name)
                 throw failure(403, 'Подтверждение профиля недействительно');
+            if (body.world != null) {
+                if (!uuid(body.world)) throw failure(400, 'Некорректный идентификатор мира');
+                store.rememberSession(account, body.world, ticket.session, ticket.id, now);
+            }
             shopTickets.delete(body.proof);
             const profile = store.read({ id: ticket.id }, now);
             const { rounds, survivorWins, hunterWins, kills, deaths, tasks, points, spent, owned, counters, selected } = profile;
@@ -291,6 +295,13 @@ export function onlineMatches(file, httpServer) {
         case 'claim':
             store.claim(account, body.id, now);
             return dispatch(account, { op: 'shop' }, now);
+        case 'profile_round': {
+            const round = body.round;
+            if (!uuid(body.world) || !round || !uuid(round.receipt) || !modes.has(round.mode) || !validKey(round.map))
+                throw failure(400, 'Некорректная сводка');
+            store.settleProfileRound(account, body.world, round, now);
+            return {};
+        }
         case 'settle':
             if (!room || room.owner !== id || room.status !== 'RUNNING' || room.storage !== 'MOD') throw failure(403, 'Раунд недоступен');
             if (room.settled && room.settled !== body.receipt) throw failure(409, 'Раунд уже учтён');

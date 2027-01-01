@@ -6,6 +6,18 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 
 public final class ScreenTheme {
+    public record Pane(int x, int y, float scale) {
+        public int left(int value) { return x + (int) Math.floor(value * scale); }
+        public int right(int value) { return x + (int) Math.ceil(value * scale); }
+        public int top(int value) { return y + (int) Math.floor(value * scale); }
+        public int bottom(int value) { return y + (int) Math.ceil(value * scale); }
+    }
+
+    private static Pane pane;
+    static void beginPane(int x, int y, float scale) { pane = new Pane(x, y, scale); }
+    static void endPane() { pane = null; }
+    public static Pane pane() { return pane; }
+
     static boolean menu(Screen screen) {
         return screen instanceof VanillaSettingsScreen
                 || screen != null && screen.getClass().getName().startsWith("net.minecraft.client.gui.screens.");
@@ -14,11 +26,13 @@ public final class ScreenTheme {
     public static boolean active() { return menu(Minecraft.m_91087_().f_91080_); }
 
     public static boolean background(Screen screen, GuiGraphics g) {
+        if (pane != null) return true;
         if (!menu(screen)) return false;
         int w = g.m_280182_(), h = g.m_280206_();
-        if (Minecraft.m_91087_().f_91073_ == null)
+        if (screen instanceof VanillaSettingsScreen || Minecraft.m_91087_().f_91073_ == null) {
+            g.m_280509_(0, 0, w, h, LobbyScreen.palette().background | 0xff000000);
             LobbyBackground.render(g, w, h, LobbyScreen.palette().background);
-        else g.m_280509_(0, 0, w, h, 0xb20b1013);
+        } else g.m_280509_(0, 0, w, h, 0xb20b1013);
         return true;
     }
 
@@ -40,8 +54,14 @@ public final class ScreenTheme {
             g.m_280509_(x + 2, y + h - 4, x + 2 + (int) ((w - 4) * slider), y + h - 2, theme.accent);
         }
         var font = Minecraft.m_91087_().f_91062_;
-        ProfileCard.fit(g, font, button.m_6035_().getString(), x + 6, y + (h - 8) / 2 - (slider >= 0 ? 1 : 0),
-                w - 12, button.f_93623_ ? LobbyScreen.LIGHT : LobbyScreen.MUTED);
+        var label = button.m_6035_();
+        float textScale = Math.min(1, Math.max(1, w - 12) / (float) Math.max(1, font.m_92852_(label)));
+        var pose = g.m_280168_();
+        pose.m_85836_();
+        pose.m_252880_(x + 6, y + (h - 8) / 2 - (slider >= 0 ? 1 : 0), 0);
+        pose.m_85841_(textScale, textScale, 1);
+        g.m_280614_(font, label, 0, 0, button.f_93623_ ? LobbyScreen.LIGHT : LobbyScreen.MUTED, false);
+        pose.m_85849_();
     }
 
     static void compactPause(Screen screen) {

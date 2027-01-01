@@ -1,6 +1,8 @@
 package lockdown;
 
 import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +34,15 @@ final class WorldStats extends SavedData {
         int sentAt;
     }
 
+    record SharedRound(UUID receipt, Map<UUID, UUID> participants, String map) {}
+    private record SharedResult(String id, UUID session, boolean hunter, boolean won, int points, int kills,
+                                int tasks, boolean died, List<String> events) {}
+    private record SharedSettlement(UUID receipt, String mode, String map, List<SharedResult> rows) {}
+
+    private final ArrayDeque<String> settlements = new ArrayDeque<>();
+    private boolean sendingSettlement;
+    private int nextSettlement;
+    private static final System.Logger LOG = System.getLogger("Lockdown");
     private final Map<UUID, Stats> players = new HashMap<>();
     private final Map<UUID, Journal> journals = new HashMap<>();
     private final Map<UUID, Session> sessions = new HashMap<>();
@@ -51,6 +62,8 @@ final class WorldStats extends SavedData {
             players.put(entry.m_128342_("Player"), readStats(entry));
             if ((entry.m_128451_("Owned") & 44) != 0) m_77762_();
         }
+        ListTag queued = tag.m_128437_("SharedRounds", 10);
+        for (int i = 0; i < queued.size(); i++) settlements.add(queued.m_128728_(i).m_128461_("Payload"));
         ListTag saved = tag.m_128437_("Journals", 10);
         for (int i = 0; i < saved.size(); i++) {
             var entry = saved.m_128728_(i);
@@ -134,6 +147,7 @@ final class WorldStats extends SavedData {
     }
 
     void retry() {
+        flushSharedRounds();
         if (mode != Mode.PLAYER && mode != Mode.MOD) return;
         for (var entry : sessions.entrySet()) {
             var session = entry.getValue();
@@ -175,7 +189,7 @@ final class WorldStats extends SavedData {
             if (session == null || !session.token.equals(reply.session()) || session.inFlight != 0
                     || reply.sequence() != 0 || reply.proof().isEmpty()) return;
             session.sentAt = server.m_129921_();
-            ShopProof.redeem(reply.proof(), session.token, player.m_20148_(), player.m_36316_().getName()).whenComplete((stats, problem) -> server.execute(() -> {
+            ShopProof.redeem(reply.proof(), session.token, player.m_20148_(), player.m_36316_().getName(), world).whenComplete((stats, problem) -> server.execute(() -> {
                 if (mode != Mode.MOD || sessions.get(id) != session || session.inFlight != 0) return;
                 if (problem != null) return;
                 session.stats = stats;
@@ -261,6 +275,60 @@ final class WorldStats extends SavedData {
         change(id, new ProgressChange(Kind.ROUND, died ? 1 : 0, won ? hunter ? 2 : 1 : 0, kills, tasks));
     }
 
+    SharedRound openSharedRound(Lockdown.Round round) {
+        if (mode != Mode.MOD) return null;
+        var participants = new HashMap<UUID, UUID>();
+        for (var id : round.roles.keySet()) {
+            var session = sessions.get(id);
+            if (session != null && ready(id)) participants.put(id, session.token);
+        }
+        if (participants.size() != round.roles.size() || participants.size() < 2) return null;
+        return new SharedRound(UUID.randomUUID(), Map.copyOf(participants), OnlineHost.mapId(server));
+    }
+
+    void finishSharedRound(Lockdown.Round round, boolean huntersWon) {
+        var match = round.sharedRound;
+        round.sharedRound = null;
+        if (match == null) return;
+        var rows = match.participants().entrySet().stream().map(entry -> {
+            var id = entry.getKey();
+            var stat = round.report.player(id);
+            var role = round.roles.get(id);
+            boolean won = role.hunter == huntersWon && !round.abandoned.contains(id);
+            return new SharedResult(stat.name.toLowerCase(Locale.ROOT), entry.getValue(), role.hunter, won,
+                    stat.points, stat.kills, stat.completed() + (stat.escaped ? 1 : 0), stat.died, List.copyOf(stat.shopEvents));
+        }).toList();
+        var result = new SharedSettlement(match.receipt(), round.rules.mode().name(), match.map(), rows);
+        settlements.add(DirectoryHttp.JSON.toJson(result));
+        m_77762_();
+        server.m_129783_().m_8895_().m_78151_();
+        flushSharedRounds();
+    }
+
+    private void flushSharedRounds() {
+        if (sendingSettlement || settlements.isEmpty() || server.m_129921_() < nextSettlement
+                || !OnlineDirectory.configured()) return;
+        sendingSettlement = true;
+        String payload = settlements.getFirst();
+        var result = DirectoryHttp.JSON.fromJson(payload, SharedSettlement.class);
+        OnlineDirectory.request(Map.of("op", "profile_round", "world", world, "round", result))
+                .whenComplete((response, failure) -> server.execute(() -> {
+                    sendingSettlement = false;
+                    nextSettlement = server.m_129921_() + (failure == null ? 0 : 200);
+                    if (failure != null) {
+                        LOG.log(System.Logger.Level.WARNING, "Cannot settle shared round " + result.receipt(), failure);
+                        settlements.addLast(settlements.removeFirst());
+                        return;
+                    }
+                    settlements.removeFirst();
+                    m_77762_();
+                    if (mode == Mode.MOD) for (var player : Lockdown.online(server)) {
+                        if (Lockdown.round(player).phase == Lockdown.Phase.RUNNING) continue;
+                        if (result.rows().stream().anyMatch(row -> row.id().equals(OnlineHost.name(player)))) connect(player);
+                    }
+                }));
+    }
+
     @Override
     public CompoundTag m_7176_(CompoundTag tag) {
         tag.m_128362_("World", world);
@@ -284,6 +352,13 @@ final class WorldStats extends SavedData {
             saved.add(entry);
         });
         tag.m_128365_("Journals", saved);
+        var queued = new ListTag();
+        for (String payload : settlements) {
+            var entry = new CompoundTag();
+            entry.m_128359_("Payload", payload);
+            queued.add(entry);
+        }
+        tag.m_128365_("SharedRounds", queued);
         return tag;
     }
 }
