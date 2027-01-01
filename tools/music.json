@@ -1,15 +1,15 @@
 [
-  {"id":"friday","artist":"Uglyburger0","title":"Friday Theme","price":150,"seconds":81.74,"youtube":"https://www.youtube.com/watch?v=1PkRWWuIG2E"},
-  {"id":"monday","artist":"Uglyburger0","title":"Monday Theme","price":150,"seconds":81.76,"youtube":"https://www.youtube.com/watch?v=X_BxL3tp1lo"},
-  {"id":"end_world","artist":"Sink Saiko","title":"the end of the world","price":250,"seconds":154.37,"youtube":"https://www.youtube.com/watch?v=jBC4qT33BT8"},
-  {"id":"self_harm","artist":"Sink Saiko","title":"self harm","price":250,"seconds":187.51},
-  {"id":"royal_flush","artist":"Axosun","title":"Royal Flush","price":200,"seconds":136.07},
-  {"id":"collecting","artist":"Axosun, Chaotune","title":"collecting ur data","price":150,"seconds":64.06},
-  {"id":"floppy","artist":"Axosun, CactusTeam","title":"Floppy Shoppy","price":175,"seconds":88.05,"youtube":"https://www.youtube.com/watch?v=_fg9CaodAUE"},
-  {"id":"bossa","artist":"Axosun, nicopatty","title":"bossa lullaby","price":175,"seconds":82.9,"youtube":"https://www.youtube.com/watch?v=QKkrMiLavjY"},
-  {"id":"spring","artist":"rangerbts","title":"spring things","price":200,"seconds":135.16},
+  {"id":"friday","artist":"Uglyburger0","title":"Friday Theme","price":150,"seconds":81.74,"youtube":"https://www.youtube.com/watch?v=1PkRWWuIG2E","spotify":"https://open.spotify.com/track/6ZPcH0qapLpoVaiV3qgsmv"},
+  {"id":"monday","artist":"Uglyburger0","title":"Monday Theme","price":150,"seconds":81.76,"youtube":"https://www.youtube.com/watch?v=X_BxL3tp1lo","spotify":"https://open.spotify.com/track/0b3F6hAcrjp4q8BFeYXDsh"},
+  {"id":"end_world","artist":"Sink Saiko","title":"the end of the world","price":250,"seconds":154.37,"youtube":"https://www.youtube.com/watch?v=jBC4qT33BT8","spotify":"https://open.spotify.com/track/1RpMq5WUMBH2hSes9EwmQb"},
+  {"id":"self_harm","artist":"Sink Saiko","title":"self harm","price":250,"seconds":187.51,"spotify":"https://open.spotify.com/track/1TOtWGiLHoM7yQBQF1X0bO"},
+  {"id":"royal_flush","artist":"Axosun","title":"Royal Flush","price":200,"seconds":136.07,"spotify":"https://open.spotify.com/track/3nUj6MIHfnEGJzgKVj0Lla"},
+  {"id":"collecting","artist":"Axosun, Chaotune","title":"collecting ur data","price":150,"seconds":64.06,"spotify":"https://open.spotify.com/track/5Qc2jA304Wi5IxHUFIUQwQ"},
+  {"id":"floppy","artist":"Axosun, CactusTeam","title":"Floppy Shoppy","price":175,"seconds":88.05,"youtube":"https://www.youtube.com/watch?v=_fg9CaodAUE","spotify":"https://open.spotify.com/track/0to0ikna1v0NDlEN0eW9dA"},
+  {"id":"bossa","artist":"Axosun, nicopatty","title":"bossa lullaby","price":175,"seconds":82.9,"youtube":"https://www.youtube.com/watch?v=QKkrMiLavjY","spotify":"https://open.spotify.com/track/6TEowtPbFdcQf4wRuysvQP"},
+  {"id":"spring","artist":"rangerbts","title":"spring things","price":200,"seconds":135.16,"spotify":"https://open.spotify.com/track/00fIHZSOQPVmogwYPHbdE3"},
   {"id":"ludilishche","artist":"","title":"Лудилище OST","price":200,"seconds":112.17},
   {"id":"hokma","artist":"Lobotomy Corporation OST","title":"Hokma Suppression Sephirah Meltdown Theme","price":350,"seconds":388.94},
-  {"id":"mr_kill","artist":"Sewerslvt","title":"Mr. Kill Myself","price":350,"seconds":471.64},
-  {"id":"thursday","artist":"Uglyburger0","title":"Thursday Theme","price":150,"seconds":81.74,"youtube":"https://www.youtube.com/watch?v=Vr8X-u6bkfE"}
+  {"id":"mr_kill","artist":"Sewerslvt","title":"Mr. Kill Myself","price":350,"seconds":471.64,"spotify":"https://open.spotify.com/track/3KBsdO1rkM9O0QASfvoA38"},
+  {"id":"thursday","artist":"Uglyburger0","title":"Thursday Theme","price":150,"seconds":81.74,"youtube":"https://www.youtube.com/watch?v=Vr8X-u6bkfE","spotify":"https://open.spotify.com/track/6Pc1jcbFeOOQIDv5OmqLLw"}
 ]
