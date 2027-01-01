@@ -21,7 +21,7 @@ public final class OnlineHost {
     private record Summary(String id, boolean hunter, boolean won, int points, int kills, int tasks, boolean died, List<String> events) {}
     private String receipt;
     private final int room;
-    private final String visibility;
+    private String visibility;
     private final String owner;
     private final UUID ownerId;
     private final boolean watchable;
@@ -66,6 +66,13 @@ public final class OnlineHost {
 
     boolean watchable() { return watchable; }
 
+    String visibility() { return visibility; }
+    String inviteCode() { return visibility.equals("invite") ? code : ""; }
+    void visibility(String value) {
+        visibility = value;
+        nextPoll = 0;
+    }
+
     boolean allows(Lockdown.Role role) { return !disabledClasses.contains(role.id()); }
 
     void tick(MinecraftServer server, Lockdown.Round round) {
@@ -95,7 +102,7 @@ public final class OnlineHost {
                 Map.entry("public", !visibility.equals("invite")), Map.entry("ranked", visibility.equals("ranked")),
                 Map.entry("status", status), Map.entry("watchable", watchable && status.equals("RUNNING")),
                 Map.entry("mode", rules.mode().name()), Map.entry("version", DirectoryHttp.VERSION),
-                Map.entry("map", mapId(server)),
+                Map.entry("map", mapId(server)), Map.entry("storage", WorldStats.get(server).mode().name()),
                 Map.entry("compat", OnlineDirectory.COMPAT), Map.entry("capacity", rules.seats()),
                 Map.entry("members", round.room.participantNames()))).whenComplete((response, failure) ->
             server.execute(() -> {
@@ -191,7 +198,7 @@ public final class OnlineHost {
     }
 
     void finish(MinecraftServer server, Lockdown.Round round, boolean huntersWon) {
-        if (receipt != null) {
+        if (receipt != null && WorldStats.get(server).mode() == WorldStats.Mode.MOD) {
             var rows = round.roles.entrySet().stream().map(entry -> {
                 var stats = round.report.player(entry.getKey());
                 boolean hunter = entry.getValue().hunter;
@@ -200,8 +207,8 @@ public final class OnlineHost {
                         stats.kills, stats.completed() + (stats.escaped ? 1 : 0), stats.died, List.copyOf(stats.shopEvents));
             }).toList();
             OnlineDirectory.request(Map.of("op", "settle", "room", key(), "receipt", receipt, "rows", rows));
-            receipt = null;
         }
+        receipt = null;
         var launch = started;
         started = null;
         if (launch == null) return;

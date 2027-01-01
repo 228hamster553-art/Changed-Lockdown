@@ -22,12 +22,14 @@ final class OnlineScreen {
     private long started, pollAt, deadline;
     private String match, notice = "", draft = "";
     private EditBox invite;
+    private boolean inviteOnly;
 
     OnlineScreen(LobbyScreen parent) {
         this.parent = parent;
     }
 
-    void open(boolean rating) {
+    void open(boolean rating, boolean code) {
+        inviteOnly = code;
         scoreboard = rating;
         page = 0;
         if (OnlineDirectory.configured()) refresh();
@@ -41,7 +43,7 @@ final class OnlineScreen {
         top = y;
         width = right - left;
         bottom = floor;
-        rows = Math.max(1, (bottom - top - (scoreboard ? 38 : 114)) / 27);
+        rows = Math.max(1, (bottom - top - (scoreboard ? 38 : 93)) / 27);
         int half = (width - 4) / 2;
         if (connecting || searching) {
             add(left + width - 80, top + 20, 80, "Отмена", true, () -> {
@@ -51,6 +53,23 @@ final class OnlineScreen {
             });
             if (match != null) add(left, top + 44, half, confirmed ? "Подтверждено" : "Подтвердить",
                     !confirmed && !busy, this::accept);
+            return;
+        }
+        if (inviteOnly) {
+            int actions = Math.min(140, width / 2);
+            int field = width - actions - 6;
+            invite = new EditBox(f_96547_, left, top + 20, field, 16, Component.m_237113_("Код приглашения"));
+            invite.m_94199_(32);
+            invite.m_94144_(draft);
+            invite.m_94167_(draft.isEmpty() ? "Код приглашения" : null);
+            invite.m_94151_(value -> invite.m_94167_(value.isEmpty() ? "Код приглашения" : null));
+            parent.addDirectoryInput(invite);
+            add(left + field + 4, top + 20, actions, "Вставить", true, () ->
+                    invite.m_94144_(Minecraft.m_91087_().f_91068_.m_90876_().strip()));
+            add(left, top + 40, field, "Подключиться", OnlineDirectory.configured(), () -> {
+                if (!invite.m_94155_().isBlank()) join("", invite.m_94155_().strip());
+            });
+            add(left, bottom - 18, 60, "Назад", true, parent::backToPlay);
             return;
         }
         add(left, top, half, "Каталог", true, () -> { scoreboard = false; page = 0; refresh(); parent.rebuildExtras(); });
@@ -64,15 +83,7 @@ final class OnlineScreen {
                     () -> search(false));
             add(left + half + 4, top + 40, half, "Найти рейтинговый матч",
                     !searching && !free() && OnlineDirectory.configured(), () -> search(true));
-            invite = new EditBox(f_96547_, left, top + 62, width - 96, 16, Component.m_237113_("Код приглашения"));
-            invite.m_94199_(32);
-            invite.m_94144_(draft);
-            invite.m_94167_(draft.isEmpty() ? "Код приглашения" : null);
-            invite.m_94151_(value -> invite.m_94167_(value.isEmpty() ? "Код приглашения" : null));
-            parent.addDirectoryInput(invite);
-            add(left + width - 91, top + 61, 91, "Войти по коду", !connecting && OnlineDirectory.configured(), () -> {
-                if (!invite.m_94155_().isBlank()) join("", invite.m_94155_().strip());
-            });
+
         }
 
         int count = scoreboard ? leaders.length : rooms.length;
@@ -83,7 +94,7 @@ final class OnlineScreen {
                 var room = rooms[i];
                 boolean watch = room.status().equals("RUNNING") && room.watchable();
                 boolean open = room.status().equals("LOBBY") && room.online() < room.capacity() && !room.ranked();
-                add(left + width - 85, top + 99 + (i % rows) * 27, 85,
+                add(left + width - 85, top + 78 + (i % rows) * 27, 85,
                         watch ? "Наблюдать" : room.ranked() ? "Через очередь" : "Подключиться",
                         !searching && !connecting && room.compat().equals(OnlineDirectory.COMPAT) && (open || watch), () -> join(room.id(), ""));
             }
@@ -96,7 +107,7 @@ final class OnlineScreen {
     }
 
     void render(GuiGraphics graphics) {
-        String header = scoreboard ? "Мировой рейтинг · " + rating + " · место " + (rank == 0 ? "—" : rank)
+        String header = inviteOnly ? "Войти по коду" : scoreboard ? "Мировой рейтинг · " + rating + " · место " + (rank == 0 ? "—" : rank)
                 + (change == 0 ? "" : " · " + (change > 0 ? "+" : "") + change) : "Публичные лобби";
         line(graphics, header, top - 13, width, LobbyScreen.LIGHT);
         if (connecting) {
@@ -111,9 +122,13 @@ final class OnlineScreen {
             line(graphics, notice, top + 67, width, LobbyScreen.MUTED);
             return;
         }
-        line(graphics, notice, top + (scoreboard ? 22 : 83), width, LobbyScreen.MUTED);
+        if (inviteOnly) {
+            line(graphics, notice, top + 63, width, LobbyScreen.MUTED);
+            return;
+        }
+        line(graphics, notice, top + (scoreboard ? 22 : 63), width, LobbyScreen.MUTED);
         for (int i = page * rows; i < Math.min((scoreboard ? leaders.length : rooms.length), (page + 1) * rows); i++) {
-            int y = top + (scoreboard ? 22 : 95) + (i % rows) * 27;
+            int y = top + (scoreboard ? 22 : 74) + (i % rows) * 27;
             graphics.m_280509_(left - 3, y, left + width + 3, y + 25, 0xd2171c20);
             if (scoreboard) {
                 line(graphics, (i + 1) + ". " + leaders[i].name() + " · " + leaders[i].rating(), y + 8, width, LobbyScreen.LIGHT);
@@ -127,11 +142,30 @@ final class OnlineScreen {
                 };
                 line(graphics, room.name() + " · " + room.online() + "/" + room.capacity()
                         + (room.ranked() ? " · Рейтинговое" : ""), y + 3, width - 89, LobbyScreen.LIGHT);
-                line(graphics, RoundRules.Mode.valueOf(room.mode()).label + " · " + state + " · " + room.version(),
+                String storage = switch (room.storage() == null ? "" : room.storage()) {
+                    case "MOD" -> "Модовые";
+                    case "PLAYER" -> "Пользовательские";
+                    case "WORLD" -> "Серверные";
+                    default -> "";
+                };
+                line(graphics, RoundRules.Mode.valueOf(room.mode()).label + " · " + state + " · " + room.version() + " · " + storage,
                         y + 14, width - 89, LobbyScreen.MUTED);
             }
         }
 
+    }
+
+    boolean key(int key, int modifiers) {
+        if (!inviteOnly || invite == null || !invite.m_142518_()) return false;
+        if (key == 86 && (modifiers & 2) != 0) {
+            invite.m_94144_(Minecraft.m_91087_().f_91068_.m_90876_().strip());
+            return true;
+        }
+        if ((key == 257 || key == 335) && !invite.m_94155_().isBlank() && OnlineDirectory.configured()) {
+            join("", invite.m_94155_().strip());
+            return true;
+        }
+        return false;
     }
 
     private void line(GuiGraphics graphics, String text, int y, int maximum, int color) {

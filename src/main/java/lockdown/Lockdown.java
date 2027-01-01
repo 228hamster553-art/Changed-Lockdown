@@ -703,6 +703,26 @@ public final class Lockdown {
             WorldStats.get(player.m_20194_()).choose(player, request.value());
             return;
         }
+        if (request.action() == LobbyProtocol.Action.VISIBILITY) {
+            var server = player.m_20194_();
+            String visibility = request.message();
+            if (current == games.common || current.phase != Phase.LOBBY || !current.room.host(player.m_20148_())
+                    || !Set.of("", "invite", "public", "ranked").contains(visibility)) return;
+            if (visibility.isEmpty()) {
+                if (current.onlineHost != null) current.onlineHost.close(server);
+                current.onlineHost = null;
+            } else {
+                if (server.m_6982_() || !server.m_7779_(player.m_36316_()) || !OnlineDirectory.configured()
+                        || !OnlineHost.listen(server) || visibility.equals("ranked") && !current.room.rules().standard()) {
+                    sendLobby(player, false, "Публикация недоступна для этого мира или режима.");
+                    return;
+                }
+                if (current.onlineHost == null) current.onlineHost = new OnlineHost(roomId(player), visibility, true, player);
+                else current.onlineHost.visibility(visibility);
+            }
+            current.room.sync(server, false);
+            return;
+        }
         if (request.action() == LobbyProtocol.Action.CREATE || request.action() == LobbyProtocol.Action.JOIN) {
             if (!WorldStats.get(player.m_20194_()).ready(player.m_20148_())) {
                 sendLobby(player, false, "Дождитесь загрузки профиля.");
@@ -717,7 +737,7 @@ public final class Lockdown {
                 String[] options = request.message().split(":", 3);
                 boolean publish = options.length == 3 && Set.of("public", "invite", "ranked").contains(options[1]);
                 if (publish && (player.m_20194_().m_6982_() || !player.m_20194_().m_7779_(player.m_36316_())
-                        || OnlineHost.port(player.m_20194_()) <= 0 || !OnlineDirectory.configured()
+                        || !OnlineDirectory.configured() || !OnlineHost.listen(player.m_20194_())
                         || options[1].equals("ranked") && !Set.of("standard", "plus", "infection").contains(options[0]))) {
                     sendLobby(player, false, "Для сетевого лобби откройте локальный мир и настройте общий сервис.");
                     return;
@@ -2789,7 +2809,8 @@ public final class Lockdown {
             if (combat.crouched(now) || combat.crawl) player.m_6858_(false);
             vitals.stamina.update(player, vitals.adrenaline.strength(now), now < combat.mobilizedUntil,
                     combat.knockedOut(now), (1 + combat.aura.recovery) * (combat.circuit ? 1.2 : 1)
-                            * (combat.medic != null && now < combat.medic.reactionUntil ? 1.2 : 1));
+                            * (combat.medic != null && now < combat.medic.reactionUntil ? 1.2 : 1),
+                    round.roles.get(id) == Role.HOPPER && vitals.hunt.jumps > 0);
             if (combat.batonToken != null && now >= combat.batonUntil) endBaton(player,round,combat,false);
             boolean nearDuty = !hunter && receivesDuty(player,round,now);
             List<UUID> teammates = combat.batonToken == null ? List.of() : online(server).stream()

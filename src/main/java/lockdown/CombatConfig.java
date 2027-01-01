@@ -15,7 +15,7 @@ final class CombatConfig {
     static {
         var builder = new ForgeConfigSpec.Builder();
         builder.push("progress");
-        PROGRESS = builder.comment("Dedicated server: WORLD or PLAYER. Restart to switch.").defineEnum("storage", WorldStats.Mode.WORLD);
+        PROGRESS = builder.comment("Dedicated server: WORLD, PLAYER or MOD. Restart to switch.").defineEnum("storage", WorldStats.Mode.WORLD);
         builder.pop();
         builder.push("directory");
         PUBLISH = builder.comment("Opt in to a shared public directory. Dedicated servers only.").define("publish", false);

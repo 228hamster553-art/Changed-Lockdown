@@ -23,15 +23,17 @@ final class ProgressSync {
         }
     }
 
-    record Reply(UUID session, long sequence, LobbyProtocol.Stats stats) {
+    record Reply(UUID session, long sequence, LobbyProtocol.Stats stats, String proof) {
+        Reply(UUID session, long sequence, LobbyProtocol.Stats stats) { this(session, sequence, stats, ""); }
         void write(FriendlyByteBuf buffer) {
             buffer.m_130077_(session);
             buffer.writeLong(sequence);
             stats.write(buffer);
+            buffer.m_130070_(proof);
         }
 
         static Reply read(FriendlyByteBuf buffer) {
-            return new Reply(buffer.m_130259_(), buffer.readLong(), LobbyProtocol.Stats.read(buffer));
+            return new Reply(buffer.m_130259_(), buffer.readLong(), LobbyProtocol.Stats.read(buffer), buffer.m_130136_(64));
         }
 
         void accept(ServerPlayer player) {

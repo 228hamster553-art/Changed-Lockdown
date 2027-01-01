@@ -14,7 +14,8 @@ import static lockdown.ProgressChange.Kind;
 
 final class WorldStats extends SavedData {
     enum Mode {
-        UNSET("Выберите сохранение"), WORLD("Серверные сохранения"), PLAYER("Пользовательские сохранения");
+        UNSET("Выберите сохранение"), WORLD("Серверные сохранения"), PLAYER("Пользовательские сохранения"),
+        MOD("Модовые сохранения");
         final String label;
         Mode(String label) { this.label = label; }
     }
@@ -101,6 +102,8 @@ final class WorldStats extends SavedData {
         return data;
     }
 
+    Mode mode() { return mode; }
+
     private boolean owner(ServerPlayer player) {
         return !server.m_6982_() && server.m_7779_(player.m_36316_());
     }
@@ -121,7 +124,7 @@ final class WorldStats extends SavedData {
     void connect(ServerPlayer player) {
         var session = new Session();
         sessions.put(player.m_20148_(), session);
-        session.inFlight = mode == Mode.PLAYER ? 0 : -1;
+        session.inFlight = mode == Mode.PLAYER || mode == Mode.MOD ? 0 : -1;
         send(player, session, 0, null);
     }
 
@@ -131,7 +134,7 @@ final class WorldStats extends SavedData {
     }
 
     void retry() {
-        if (mode != Mode.PLAYER) return;
+        if (mode != Mode.PLAYER && mode != Mode.MOD) return;
         for (var entry : sessions.entrySet()) {
             var session = entry.getValue();
             if (session.inFlight < 0 || server.m_129921_() - session.sentAt < 100) continue;
@@ -145,7 +148,8 @@ final class WorldStats extends SavedData {
     void disconnect(UUID id) { sessions.remove(id); }
 
     boolean ready(UUID id) {
-        return mode == Mode.WORLD || mode == Mode.PLAYER && sessions.containsKey(id) && sessions.get(id).stats != null && sessions.get(id).inFlight == -1;
+        return mode == Mode.WORLD || (mode == Mode.PLAYER || mode == Mode.MOD) && sessions.containsKey(id)
+                && sessions.get(id).stats != null && sessions.get(id).inFlight == -1;
     }
 
     Stats player(UUID id) {
@@ -167,6 +171,19 @@ final class WorldStats extends SavedData {
     void confirm(ServerPlayer player, ProgressSync.Reply reply) {
         var id = player.m_20148_();
         var session = sessions.get(id);
+        if (mode == Mode.MOD) {
+            if (session == null || !session.token.equals(reply.session()) || session.inFlight != 0
+                    || reply.sequence() != 0 || reply.proof().isEmpty()) return;
+            session.sentAt = server.m_129921_();
+            ShopProof.redeem(reply.proof(), session.token, player.m_20148_(), player.m_36316_().getName()).whenComplete((stats, problem) -> server.execute(() -> {
+                if (mode != Mode.MOD || sessions.get(id) != session || session.inFlight != 0) return;
+                if (problem != null) return;
+                session.stats = stats;
+                session.inFlight = -1;
+                Lockdown.round(player).room.send(player, false, "");
+            }));
+            return;
+        }
         if (mode != Mode.PLAYER || session == null || !session.token.equals(reply.session())
                 || session.inFlight < 0 || session.inFlight != reply.sequence()) return;
         if (reply.sequence() > 0) {
@@ -186,7 +203,7 @@ final class WorldStats extends SavedData {
     private boolean change(UUID id, ProgressChange change) {
         var before = player(id);
         var after = change.apply(before);
-        if (before.equals(after) || mode == Mode.UNSET) return false;
+        if (before.equals(after) || mode == Mode.UNSET || mode == Mode.MOD) return false;
         if (mode == Mode.WORLD) players.put(id, after);
         else {
             var session = sessions.get(id);
@@ -216,6 +233,7 @@ final class WorldStats extends SavedData {
     }
 
     int event(UUID id, int pace, String name, String detail) {
+        if (mode == Mode.MOD) return 0;
         var before = player(id);
         var mutation = new ProgressChange(Kind.EVENT, ProfileExtras.week(), pace, 0, 0, name + (detail.isEmpty() ? "" : " " + detail));
         int reward = (int) (mutation.apply(before).points() - before.points());

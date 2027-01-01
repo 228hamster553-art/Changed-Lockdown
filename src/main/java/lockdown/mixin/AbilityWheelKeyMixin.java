@@ -11,6 +11,6 @@ abstract class AbilityWheelKeyMixin {
     @Inject(method = "m_7249_(Z)V", at = @At("HEAD"), cancellable = true)
     private void lockdown$disableHunterWheel(boolean down, CallbackInfo callback) {
         var profile = HealthSync.clientProfile();
-        if (down && profile.enabled() && profile.team().equals("Образец")) callback.cancel();
+        if (down && profile.enabled()) callback.cancel();
     }
 }

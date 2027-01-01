@@ -626,7 +626,7 @@ public final class RoundHud {
             };
             int cd = state.cooldown(skill.index());
             int py = skill.index() == 2 ? y : top;
-            drawAbilitySlot(client, graphics, skill.icon(), LobbyClient.SKILLS.get(skill), px, py, cd, false);
+            drawAbilitySlot(client, graphics, skill.icon(), LobbyClient.ability(skill.index()), px, py, cd, false);
             if (skill.cost() > 0) drawBloodCost(client, graphics, px, py, skill.cost(), state.blood() >= skill.cost());
         }
         if (!role.hunter) return;

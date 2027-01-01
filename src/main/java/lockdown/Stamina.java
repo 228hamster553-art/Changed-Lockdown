@@ -11,6 +11,12 @@ final class Stamina {
     private static final double STEP = 1.0 / 20;
     private static final double EPSILON = 0.000001;
     private static final int STUMBLE_TICKS = 10;
+    private static final UUID SPRINT_SPEED = UUID.fromString("75c96d9a-f5de-4440-8d35-c0f344345203");
+    private static final UUID LANDING_SPEED = UUID.fromString("7da99d06-875a-48ba-bc81-b5030c30bac4");
+    private static final int RUN_RAMP_TICKS = 60;
+    private static final int RUN_GRACE_TICKS = 10;
+    private static final int LANDING_TICKS = 9;
+    private static final double VANILLA_SPRINT_SPEED = 5.612;
     private static final UUID EXERTION_SPEED = UUID.fromString("67cde0a7-6b13-4fc7-983a-7898a2936737");
     private static final UUID ADRENALINE_SPEED = UUID.fromString("52658703-684c-4405-8535-f84bd9f7d8f6");
     static final int HOPPER_JUMP_COST = 5;
@@ -28,7 +34,11 @@ final class Stamina {
     private int stumble;
     private boolean depleted;
     private boolean winded;
-    private int stationary;
+    private int runningTicks;
+    private int idleTicks = RUN_GRACE_TICKS + 1;
+    private int accelerationTicks;
+    private long landingUntil;
+    private boolean airborne;
     private long nextJump;
     private long currentTick;
     private Level level;
@@ -50,7 +60,7 @@ final class Stamina {
         this.pace = pace;
         this.hunter = hunter;
         this.canStumble = canStumble;
-        maximum = hunter ? 110 : 100;
+        maximum = hunter ? 220 : 200;
         remaining = maximum;
         recoveryDelay = (hunter ? 25 : 30) * pace;
         // Full breath recovery and the cooldown take 220 ticks for hunters and 280 for survivors.
@@ -71,19 +81,44 @@ final class Stamina {
         return !hunter && stumble > 0;
     }
 
-    void update(ServerPlayer player, int adrenaline, boolean mobilized, boolean recoveryBlocked, double recoveryRate) {
+    void update(ServerPlayer player, int adrenaline, boolean mobilized, boolean recoveryBlocked, double recoveryRate, boolean strongerLanding) {
         double x = player.m_20185_();
         double z = player.m_20189_();
-        double movement = player.m_9236_() == level ? Math.hypot(x - lastX, z - lastZ) : 0;
+        boolean sameLevel = player.m_9236_() == level;
+        double movement = sameLevel ? Math.hypot(x - lastX, z - lastZ) : 0;
         level = player.m_9236_();
         lastX = x;
         lastZ = z;
 
-        boolean sprint = player.m_20142_() && !player.m_20159_();
-        if (!sprint || movement >= 0.015) stationary = 0;
-        else stationary++;
-        if (!recoveryBlocked) advance(sprint && stationary < 3, adrenaline, mobilized, recoveryRate);
+        boolean ground = player.m_20096_();
+        long now = level.m_46467_();
+        boolean mobile = !player.m_20159_() && !player.m_20069_() && !recoveryBlocked;
+        if (!sameLevel || !mobile) {
+            landingUntil = 0;
+            airborne = false;
+        } else if (ground && airborne) {
+            landingUntil = now + LANDING_TICKS;
+            airborne = false;
+        } else if (!ground) {
+            airborne = true;
+        }
+
+        boolean moving = movement >= 0.015 && movement < 2;
+        boolean sprint = mobile && player.m_20142_() && !locked();
+        boolean running = sprint && moving;
+        if (!recoveryBlocked) advance(running, adrenaline, mobilized, recoveryRate);
+        else pauseRun();
         if (locked() && player.m_20142_()) player.m_6858_(false);
+
+        int ramp = hunter ? 9 : 5;
+        if (running) accelerationTicks = Math.min(ramp, accelerationTicks + 1);
+        else if (!sprint || ground && !moving) accelerationTicks = 0;
+        double target = hunter ? 7.1 : 6.6;
+        double walk = VANILLA_SPRINT_SPEED / 1.3;
+        double speed = walk + (target - walk) * accelerationTicks / ramp;
+        // The vanilla sprint modifier already supplies the first 30 percent.
+        setSpeed(player, SPRINT_SPEED, sprint ? speed / VANILLA_SPRINT_SPEED - 1 : 0);
+        setSpeed(player, LANDING_SPEED, ground && moving && now < landingUntil && !strongerLanding ? 0.10 : 0);
 
         double slowdown = slowdown();
         setSpeed(player, EXERTION_SPEED, slowdown);
@@ -102,9 +137,12 @@ final class Stamina {
     private void advance(boolean running, int adrenaline, boolean mobilized, double recoveryRate) {
         if (stumble > 0) stumble--;
         if (running && !locked()) {
-            remaining = Math.max(0, remaining - 10 * STEP);
+            remaining = Math.max(0, remaining - runningCost(runningTicks));
+            runningTicks = Math.min(RUN_RAMP_TICKS, runningTicks + 1);
+            idleTicks = 0;
             fatigue = Math.min(MAX_FATIGUE, fatigue + (1 - 0.1 * adrenaline) * (mobilized ? 0.85 : 1) * (cursed ? 1.20 : 1) * STEP);
             cooldown = recoveryDelay;
+            if (remaining <= EPSILON) depleted = true;
             if (fatigue >= MAX_FATIGUE - EPSILON) {
                 fatigue = MAX_FATIGUE;
                 winded = true;
@@ -114,6 +152,7 @@ final class Stamina {
             return;
         }
 
+        pauseRun();
         if (remaining <= EPSILON) depleted = true;
         if (fatigue > 0) {
             fatigue = Math.max(0, fatigue - fatigueRecovery * recoveryRate);
@@ -129,6 +168,14 @@ final class Stamina {
             remaining = maximum;
             depleted = false;
         }
+    }
+
+    static double runningCost(int ticks) {
+        return (4 + 6 * Math.min(RUN_RAMP_TICKS, ticks) / (double) RUN_RAMP_TICKS) * STEP;
+    }
+
+    private void pauseRun() {
+        if (idleTicks <= RUN_GRACE_TICKS && ++idleTicks > RUN_GRACE_TICKS) runningTicks = 0;
     }
 
     double slowdown() {
@@ -184,6 +231,8 @@ final class Stamina {
     static void clearEffects(ServerPlayer player) {
         setSpeed(player, EXERTION_SPEED, 0);
         setSpeed(player, ADRENALINE_SPEED, 0);
+        setSpeed(player, SPRINT_SPEED, 0);
+        setSpeed(player, LANDING_SPEED, 0);
     }
 
     private static final double HUNTER_BASE_SPEED = 0.1;

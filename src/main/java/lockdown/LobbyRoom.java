@@ -49,7 +49,7 @@ final class LobbyRoom {
     }
 
     RoomInfo info(MinecraftServer server, int id, boolean playing, boolean watchable) {
-        return new RoomInfo(id, members.get(host).name, participantCount(), rules.seats(), rules.mode(), playing, watchable, WorldStats.get(server).player(host).extras().selected("ROOM"));
+        return new RoomInfo(id, members.get(host).name, participantCount(), rules.seats(), rules.mode(), playing, watchable, WorldStats.get(server).player(host).extras().selected("ROOM"), WorldStats.get(server).mode().label);
     }
     boolean addSpectator(ServerPlayer player) {
         if (members.size() >= CAPACITY || !exists()) return false;
@@ -116,6 +116,7 @@ final class LobbyRoom {
         for (var role : banned) bans |= 1 << role.ordinal();
         int flags = 0;
         for (var modifier : modifiers) flags |= 1 << modifier.ordinal();
+        var online = Lockdown.round(player).onlineHost;
         HealthSync.lobby(player, new State(exists(), choice != null, id.equals(host), random,
                 Lockdown.editing(player), Lockdown.lobbyLocked(player), Lockdown.canEdit(player), Lockdown.canManageLobby(player), phase, Lockdown.countdown(player), minutes, rules,
                 choice == null ? Team.ANY : Lockdown.previewTeam(player, choice.team),
@@ -129,7 +130,9 @@ final class LobbyRoom {
                 phase == Lockdown.Phase.LOBBY ? List.copyOf(generalChat) : List.of(),
                 Lockdown.canWatch(player), Lockdown.watchable(player), WorldStats.get(player.m_20194_()).player(id),
                 notice.length() > NOTICE_LIMIT ? notice.substring(0, NOTICE_LIMIT) : notice, open, Lockdown.directory(player.m_20194_()),
-                Lockdown.round(player).practice, cards(player.m_20194_())));
+                Lockdown.round(player).practice, cards(player.m_20194_()),
+                id.equals(host) && online != null ? online.inviteCode() : "",
+                online == null ? "" : online.visibility()));
     }
 
     private Map<String, ProfileCard> cards(MinecraftServer server) {
@@ -408,7 +411,7 @@ final class LobbyRoom {
             if (role.hunter) choice.hunter = choice.hunter == role ? null : role;
             else choice.survivor = choice.survivor == role ? null : role;
         } else if (action == Action.START) {
-            if (!id.equals(host) && !Lockdown.canManageLobby(player)) return;
+            if (!id.equals(host)) return;
             String error = start(player);
             if (error != null) send(player, false, error);
             return;
@@ -445,7 +448,7 @@ final class LobbyRoom {
                 send(player, false, "Задержка охотника 0–600 с, время выходов 0–60 мин.");
                 return;
             }
-        } else if (action == Action.BAN && !rules.standard() && value >= 0 && value < Lockdown.Role.values().length) {
+        } else if (action == Action.BAN && value >= 0 && value < Lockdown.Role.values().length) {
             var role = Lockdown.Role.values()[value];
             if (!rules.allows(role)) return;
             if (!banned.remove(role)) {

@@ -1,6 +1,6 @@
 # Задача | последовательность методов
 Фон меню|LobbyScreen.m_88315_ LobbyBackground.render LobbyBackground.Clip.draw LobbyBackground.Frames.at LobbyClient.tick LobbyBackground.stop
-Создание лобби|LobbyScreen.buildCreate HealthSync.request Lockdown.lobbyRequest LobbyRoom.handle
+Создание лобби|LobbyScreen.createDefault HealthSync.request Lockdown.lobbyRequest LobbyRoom.handle
 Готовность|LobbyScreen.buildGame HealthSync.request LobbyRoom.handle LobbyRoom.start Lockdown.cancelCountdown Lockdown.begin LobbyRoom.send LobbyMotion.roster
 Анимации меню|LobbyScreen.navigate LobbyMotion.changePage LobbyScreen.m_88315_ LobbyMotion.page LobbyMotion.stats
 Палитра меню|LobbyScreen.buildPalette LobbyColorPicker.click LobbyColorPicker.typed LobbyPreferences.selectColor LobbyPreferences.save
@@ -74,3 +74,6 @@
 Физическое лобби|LobbyScreen.buildGame InteractiveLobby.enter InteractiveLobby.block InteractiveLobby.entity InteractiveClassScreen.open Lockdown.startPractice
 Общий магазин|LobbyScreen.shopTabs LobbyExtras.shop SharedShop.buy DirectoryHttp.request PlayerProgress.receive
 Панель владельца|LobbyScreen.buildNavigation AdminPanel.refresh AdminPanel.preview AdminPanel.commit
+Модовые сохранения|WorldStats.connect PlayerProgress.receive ShopProof.issue WorldStats.confirm ShopProof.redeem
+Бег|RunClient.held RunClient.steer Stamina.update Stamina.runningCost RunAnimation.apply
+Оформление Minecraft|LobbyClient.openVoiceMenu VanillaSettingsScreen.m_7856_ ScreenTheme.background ScreenTheme.widget

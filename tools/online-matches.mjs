@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { relay } from './online-relay.mjs';
 import { shop } from './online-shop.mjs';
@@ -25,6 +25,14 @@ export function onlineMatches(file, httpServer) {
     if (!number(relayOptions.port, 1, 65535) || !relayOptions.host || typeof config.state !== 'string')
         throw new Error('Missing relay or rating state configuration');
     if (!relayOptions.cert && relayOptions.host !== '127.0.0.1') throw new Error('Plain relay is loopback-only');
+    function offlineUuid(name) {
+        const bytes = createHash('md5').update('OfflinePlayer:' + name).digest();
+        bytes[6] = (bytes[6] & 15) | 48;
+        bytes[8] = (bytes[8] & 63) | 128;
+        const hex = bytes.toString('hex');
+        return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+    }
+
     function accounts() {
         const rows = readConfig().players;
         const result = new Map();
@@ -50,6 +58,7 @@ export function onlineMatches(file, httpServer) {
     let scores = { players: {}, completed: {} };
     try { scores = JSON.parse(readFileSync(config.state, 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const shopTickets = new Map();
     const rooms = new Map(), queue = new Map(), matches = new Map(), tickets = new Map(), pairs = new Set();
     const secure = relay(tickets, relayOptions, httpServer);
     const endpoint = { relay: relayOptions.host, port: relayOptions.port, tls: secure, websocket: relayOptions.websocket === true };
@@ -145,7 +154,7 @@ export function onlineMatches(file, httpServer) {
     }
 
     function describe(room) {
-        return { id: room.id, name: room.name, mode: room.mode, version: room.version, compat: room.compat,
+        return { id: room.id, name: room.name, mode: room.mode, version: room.version, compat: room.compat, storage: room.storage,
             online: room.members.length, capacity: room.capacity, status: room.status, watchable: room.watchable,
             ranked: ranked(room) };
     }
@@ -252,6 +261,27 @@ export function onlineMatches(file, httpServer) {
         case 'shop': return { ...store.read(account, now), adminUuid: owner(account) ? account.uuid : null,
             news: Object.values(store.snapshot().news).filter(row => row.from <= now && now < row.until)
                 .sort((a, b) => b.from - a.from).slice(0, 20) };
+        case 'shop_ticket': {
+            if (!account.uuid || !uuid(body.session)) throw failure(403, 'У профиля нет подтверждённого UUID');
+            for (const [proof, ticket] of shopTickets) if (ticket.until <= now) shopTickets.delete(proof);
+            if (shopTickets.size >= 4096) throw failure(429, 'Запросите профиль позже');
+            const player = body.player ?? account.uuid;
+            if (player !== account.uuid && player !== offlineUuid(account.name))
+                throw failure(403, 'UUID не соответствует аккаунту');
+            const proof = secret(24);
+            shopTickets.set(proof, { player, name: account.name, id, session: body.session, until: now + 30_000 });
+            return { proof };
+        }
+        case 'shop_redeem': {
+            const ticket = shopTickets.get(body.proof);
+            if (!ticket || ticket.until <= now || ticket.session !== body.session || ticket.player !== body.player
+                    || body.name != null && ticket.name !== body.name)
+                throw failure(403, 'Подтверждение профиля недействительно');
+            shopTickets.delete(body.proof);
+            const profile = store.read({ id: ticket.id }, now);
+            const { rounds, survivorWins, hunterWins, kills, deaths, tasks, points, spent, owned, counters, selected } = profile;
+            return { rounds, survivorWins, hunterWins, kills, deaths, tasks, points, spent, owned, counters, selected };
+        }
         case 'buy':
             store.purchase(account, body.item, now, body.price);
             return dispatch(account, { op: 'shop' }, now);
@@ -262,7 +292,7 @@ export function onlineMatches(file, httpServer) {
             store.claim(account, body.id, now);
             return dispatch(account, { op: 'shop' }, now);
         case 'settle':
-            if (!room || room.owner !== id || room.status !== 'RUNNING') throw failure(403, 'Раунд недоступен');
+            if (!room || room.owner !== id || room.status !== 'RUNNING' || room.storage !== 'MOD') throw failure(403, 'Раунд недоступен');
             if (room.settled && room.settled !== body.receipt) throw failure(409, 'Раунд уже учтён');
             store.settle(room, body.receipt, body.rows, now);
             room.settled = body.receipt;
@@ -270,8 +300,8 @@ export function onlineMatches(file, httpServer) {
         case 'catalog': return { rooms: [...rooms.values()].filter(row => row.public && (row.status !== 'LOBBY' || !blocked(row, now))).map(describe),
             maintenance: maintenance(), ...profile(account) };
         case 'host': {
-            const { local, public: visible, mode, version, compat, status, capacity, members, watchable, map = 'unknown' } = body;
-            if (!number(local, 1, 2147483647) || !modes.has(mode) || !validKey(version) || !validKey(compat)
+            const { local, public: visible, mode, version, compat, status, capacity, members, watchable, map = 'unknown', storage = 'MOD' } = body;
+            if (!['WORLD','PLAYER','MOD'].includes(storage) || !number(local, 1, 2147483647) || !modes.has(mode) || !validKey(version) || !validKey(compat)
                 || !['LOBBY', 'COUNTDOWN', 'RUNNING', 'WRAP_UP'].includes(status) || !number(capacity, 2, 20)
                 || !validKey(map) || !Array.isArray(members) || !number(members.length, 1, 20) || !members.includes(id)
                 || !members.every(name => typeof name === 'string' && /^[a-z0-9_]{3,16}$/.test(name)))
@@ -286,7 +316,7 @@ export function onlineMatches(file, httpServer) {
                 current.participants = new Set(members);
                 current.settled = null;
             }
-            Object.assign(current, { public: visible === true, ranked: body.ranked === true, mode, map, version, compat, status,
+            Object.assign(current, { public: visible === true, ranked: body.ranked === true, mode, map, version, compat, status, storage,
                 capacity, members, watchable: watchable === true, expires: now + lease });
             rooms.set(current.id, current);
             const matchesHere = [...matches.values()].filter(m => m.room === current.id);

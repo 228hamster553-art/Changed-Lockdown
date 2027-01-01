@@ -10,7 +10,7 @@ final class LobbyProtocol {
 
     enum Action {
         CREATE, JOIN, LEAVE, TEAM, CLASS, RANDOM, DURATION, BAN, MODIFIER, START, CHAT, ABILITY, WATCH, EDIT, HUNTER_SKILL,
-        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE, MODE, VENT, VENT_CONFIG, READY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SELECT, MELODY_HIT, CLASS_SKILL, DISARM, BUY_CLASS, BUY_SKIN, SELECT_SKIN, SAVE_MODE, BUY_EXTRA, EQUIP_EXTRA, PRACTICE, EXTRAS_SYNC, FACILITY, MAP_EDITOR, INTERACTIVE_LOBBY
+        CRAWL, MAP_TOOL, EXIT_TIMES, UNSTUCK, DEVICE, MODE, VENT, VENT_CONFIG, READY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SELECT, MELODY_HIT, CLASS_SKILL, DISARM, BUY_CLASS, BUY_SKIN, SELECT_SKIN, SAVE_MODE, BUY_EXTRA, EQUIP_EXTRA, PRACTICE, EXTRAS_SYNC, FACILITY, MAP_EDITOR, INTERACTIVE_LOBBY, VISIBILITY
     }
 
     enum Team {
@@ -92,18 +92,18 @@ final class LobbyProtocol {
         }
     }
 
-    record RoomInfo(int id, String host, int size, int capacity, RoundRules.Mode mode, boolean playing, boolean watchable, String theme) {
+    record RoomInfo(int id, String host, int size, int capacity, RoundRules.Mode mode, boolean playing, boolean watchable, String theme, String storage) {
         String title() {
-            return host + " · " + size + "/" + capacity + " · " + mode.label;
+            return host + " · " + size + "/" + capacity + " · " + mode.label + " · " + storage;
         }
     }
 
     record State(boolean exists, boolean joined, boolean host, boolean random, boolean editing, boolean locked, boolean canEdit, boolean operator,
                  Lockdown.Phase phase, int seconds, int minutes, RoundRules rules, Team team, int survivorClass,
                  int hunterClass, int bans, int modifiers, String hostName, List<String> roster, List<String> ready, List<String> spectators,
-                 List<String> chat, List<String> generalChat, boolean canWatch, List<String> watchable, Stats stats, String notice, boolean open, List<RoomInfo> rooms, boolean practice, java.util.Map<String, ProfileCard> cards) {
+                 List<String> chat, List<String> generalChat, boolean canWatch, List<String> watchable, Stats stats, String notice, boolean open, List<RoomInfo> rooms, boolean practice, java.util.Map<String, ProfileCard> cards, String inviteCode, String visibility) {
         static final State EMPTY = new State(false, false, false, false, false, false, false, false, Lockdown.Phase.LOBBY,
-                0, 25, RoundRules.FREE, Team.ANY, -1, -1, 0, 0, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, List.of(), Stats.EMPTY, "", false, List.of(), false, java.util.Map.of());
+                0, 25, RoundRules.FREE, Team.ANY, -1, -1, 0, 0, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, List.of(), Stats.EMPTY, "", false, List.of(), false, java.util.Map.of(), "", "");
 
         int participants() {
             return roster.size() - spectators.size();
@@ -112,7 +112,7 @@ final class LobbyProtocol {
         State withStats(Stats value) {
             return new State(exists, joined, host, random, editing, locked, canEdit, operator, phase, seconds,
                     minutes, rules, team, survivorClass, hunterClass, bans, modifiers, hostName, roster, ready,
-                    spectators, chat, generalChat, canWatch, watchable, value, notice, open, rooms, practice, cards);
+                    spectators, chat, generalChat, canWatch, watchable, value, notice, open, rooms, practice, cards, inviteCode, visibility);
         }
 
         boolean banned(Lockdown.Role role) {
@@ -163,9 +163,12 @@ final class LobbyProtocol {
                 buffer.writeBoolean(room.playing());
                 buffer.writeBoolean(room.watchable());
                 buffer.m_130070_(room.theme());
+                buffer.m_130070_(room.storage());
             }
             buffer.writeBoolean(practice);
             buffer.m_236831_(cards, (out, name) -> out.m_130070_(name), (out, card) -> card.write(out));
+            buffer.m_130070_(inviteCode);
+            buffer.m_130070_(visibility);
         }
 
         static State read(FriendlyByteBuf buffer) {
@@ -177,7 +180,7 @@ final class LobbyProtocol {
                     buffer.m_130136_(32), readList(buffer, CAPACITY, 32), readList(buffer, CAPACITY, 32), readList(buffer, CAPACITY, 32),
                     readList(buffer, CHAT_LIMIT, 220), readList(buffer, CHAT_LIMIT, 220),
                     buffer.readBoolean(), readList(buffer, CAPACITY, 32),
-                    Stats.read(buffer), buffer.m_130136_(250), buffer.readBoolean(), readRooms(buffer), buffer.readBoolean(), buffer.m_236847_(in -> in.m_130136_(32), ProfileCard::read));
+                    Stats.read(buffer), buffer.m_130136_(250), buffer.readBoolean(), readRooms(buffer), buffer.readBoolean(), buffer.m_236847_(in -> in.m_130136_(32), ProfileCard::read), buffer.m_130136_(32), buffer.m_130136_(12));
         }
     }
 
@@ -186,7 +189,7 @@ final class LobbyProtocol {
         var rooms = new ArrayList<RoomInfo>(count);
         for (int i = 0; i < count; i++) {
             rooms.add(new RoomInfo(buffer.m_130242_(), buffer.m_130136_(32), buffer.m_130242_(),
-                    buffer.m_130242_(), readMode(buffer), buffer.readBoolean(), buffer.readBoolean(), buffer.m_130136_(40)));
+                    buffer.m_130242_(), readMode(buffer), buffer.readBoolean(), buffer.readBoolean(), buffer.m_130136_(40), buffer.m_130136_(40)));
         }
         return List.copyOf(rooms);
     }

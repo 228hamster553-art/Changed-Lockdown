@@ -38,7 +38,8 @@ final class SharedShop {
     static boolean owns(String item) { return profile != null && profile.owned.contains(item); }
     static List<Song> songs() { return profile == null ? bundled : profile.music; }
     static List<Match> history() { return profile == null ? List.of() : profile.history; }
-    static boolean active() { return OnlineDirectory.configured() && PlayerProgress.mode != WorldStats.Mode.WORLD; }
+    static boolean active() { return PlayerProgress.mode == WorldStats.Mode.MOD
+            || PlayerProgress.mode == WorldStats.Mode.UNSET && Minecraft.m_91087_().f_91074_ == null; }
     static boolean ready() { return profile != null && !busy && status.isEmpty(); }
     static long balance(Stats local) { return active() && profile != null ? balance() : local.balance(); }
     static long balance() { return profile == null ? 0 : profile.balance != null ? profile.balance : profile.points - profile.spent; }
@@ -52,8 +53,10 @@ final class SharedShop {
     static List<Event> events() { return profile == null || profile.events == null ? List.of() : profile.events; }
     static List<News> news() { return profile == null || profile.news == null ? List.of() : profile.news; }
     static String label() {
-        if (PlayerProgress.mode == WorldStats.Mode.WORLD) return "Профиль мира";
-        return profile != null ? "Общий профиль" : "Локальный профиль";
+        return switch (PlayerProgress.mode) {
+            case WORLD, PLAYER -> PlayerProgress.mode.label;
+            default -> "Модовые сохранения";
+        };
     }
     static int price(String id, int local) {
         var offer = active() && profile != null && profile.offers != null ? profile.offers.get(id) : null;
@@ -96,7 +99,23 @@ final class SharedShop {
                 profile.deaths, profile.tasks, profile.points, profile.spent, owned, skins, selected, extras);
     }
 
+    private static boolean cacheLoaded;
+
     static void refresh() {
+        if (!cacheLoaded) {
+            cacheLoaded = true;
+            try {
+                var file = cache();
+                if (java.nio.file.Files.isRegularFile(file) && java.nio.file.Files.size(file) < 256 * 1024) {
+                    var saved = DirectoryHttp.JSON.fromJson(java.nio.file.Files.readString(file), Profile.class);
+                    if (saved != null && saved.owned != null && saved.music != null && saved.history != null) {
+                        profile = saved;
+                        status = "Сохранённый профиль · подключение…";
+                        revision++;
+                    }
+                }
+            } catch (java.io.IOException | RuntimeException ignored) {}
+        }
         if (!busy && System.nanoTime() >= next) request(Map.of("op", "shop"));
     }
 
@@ -114,6 +133,10 @@ final class SharedShop {
     static void claim(String id) { if (ready()) request(Map.of("op", "claim", "id", id)); }
 
     static void reload() { next = 0; refresh(); }
+
+    private static java.nio.file.Path cache() {
+        return DirectoryHttp.file("profile-" + Minecraft.m_91087_().m_91094_().m_240411_() + ".json");
+    }
 
     private static void request(Map<String, String> body) {
         if (!OnlineDirectory.configured()) {
@@ -135,9 +158,13 @@ final class SharedShop {
                                 || !java.util.Objects.equals(reply.selected, profile.selected)
                                 || !java.util.Objects.equals(reply.counters, profile.counters);
                         profile = reply;
+                        if (changed) {
+                            try { DirectoryHttp.save(cache(), DirectoryHttp.JSON.toJson(reply)); }
+                            catch (java.io.IOException ignored) {}
+                        }
                         if (changed) revision++;
                         status = "";
-                        if (changed && entitlements && PlayerProgress.mode == WorldStats.Mode.PLAYER && client.f_91074_ != null)
+                        if (changed && entitlements && PlayerProgress.mode == WorldStats.Mode.MOD && client.f_91074_ != null)
                             HealthSync.request(LobbyProtocol.Action.EXTRAS_SYNC, 1, "");
                     }
                     if (client.f_91080_ instanceof LobbyScreen screen) screen.rebuildExtras();

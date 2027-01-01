@@ -1,4 +1,7 @@
 {
+  "key.lockdown.ability_1": "Способность 1",
+  "key.lockdown.ability_2": "Способность 2",
+  "key.lockdown.ability_3": "Способность 3",
   "key.lockdown.soften": "Смягчение",
   "block.lockdown.supply_box_open": "Открытая коробка",
   "block.lockdown.supply_box": "Коробка с припасами",

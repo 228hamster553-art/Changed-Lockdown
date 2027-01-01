@@ -386,7 +386,7 @@ final class LobbyExtras {
             long balance = section == Section.MUSIC ? SharedShop.balance() : SharedShop.balance(state.stats());
             line(g, "Баланс · " + RoundPoints.format(balance), left, header, center - left - 6, LIGHT);
             String total = SharedShop.label();
-            if (section == Section.MUSIC && !SharedShop.status().isEmpty()) total = SharedShop.status();
+            if (SharedShop.active() && !SharedShop.status().isEmpty()) total += " · " + SharedShop.status();
             ProfileCard.fit(g, font, total, center + 6, header, right - center - 6, MUTED);
         } else line(g, switch (section) {
             case DOSSIER -> "Досье классов";
@@ -422,7 +422,7 @@ final class LobbyExtras {
                     .draw(g, font, owner.ownName(), x, y + 17, width, 24);
         } else if (item.type() == ExtrasCatalog.Type.ROOM) {
             String label = new LobbyProtocol.RoomInfo(0, owner.ownName(), 2, 6, RoundRules.Mode.STANDARD,
-                    false, false, item.id()).title();
+                    false, false, item.id(), SharedShop.label()).title();
             int first = Math.min(top + 26, floor - 90);
             ProfileCard.room(g, font, label, "Войти", item.id(), x, first, width, false);
             ProfileCard.room(g, font, label, "Наблюдать", item.id(), x, first + 36, width, false);

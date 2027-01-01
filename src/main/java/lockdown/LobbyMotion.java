@@ -208,7 +208,7 @@ final class LobbyMotion {
             case 4 -> stats.deaths();
             case 5 -> stats.deaths() == 0 ? 0 : Math.round(100.0 * stats.kills() / stats.deaths());
             case 6 -> stats.tasks();
-            default -> stats.balance();
+            default -> SharedShop.balance(stats);
         };
     }
 

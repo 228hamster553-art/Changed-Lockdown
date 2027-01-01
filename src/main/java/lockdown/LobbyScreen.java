@@ -17,7 +17,7 @@ import net.minecraft.util.FormattedCharSequence;
 import static lockdown.LobbyProtocol.*;
 
 public final class LobbyScreen extends Screen {
-    enum Page { PLAY, ONLINE, LOCAL, HISTORY, GAME, CREATE, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS, ADMIN, REWARDS, NEWS }
+    enum Page { PLAY, ONLINE, LOCAL, HISTORY, GAME, CLASSES, RULES, BANS, TIMES, WATCH, PUBLIC, SAVED, PROFILE, SHOP, SKINS, EXTRAS, SETTINGS, ADMIN, REWARDS, NEWS }
     private enum Settings { MUSIC, PALETTE, KEYS, VOICE, ACOUSTICS, UPDATES }
 
     static final int LIGHT = 0xffeff2f3;
@@ -142,13 +142,10 @@ public final class LobbyScreen extends Screen {
     private int noticeTicks;
     private String notice = "";
     private KeyMapping rebinding;
-    private int skillPage;
     private LobbyColorPicker colorPicker;
     private EditBox chatInput;
     private EditBox durationInput;
     private final EditBox[] timeInputs = new EditBox[5];
-    private RoundRules.Mode createMode = RoundRules.Mode.STANDARD;
-    private String createMinutes = "25";
 
     static LobbyScreen voice() {
         var menu = new LobbyScreen(Page.SETTINGS);
@@ -236,8 +233,7 @@ public final class LobbyScreen extends Screen {
             String action = pendingWorldAction;
             pendingWorldAction = null;
             if (action.equals("create")) {
-                visibility = "public";
-                navigate(Page.CREATE);
+                createDefault();
             } else if (action.equals("practice")) extras(LobbyExtras.Section.DOSSIER);
             else if (action.equals("edit") && state.canEdit()) send(Action.EDIT, 0);
         }
@@ -257,7 +253,7 @@ public final class LobbyScreen extends Screen {
                 if (previous.banned(role) != incoming.banned(role)) preview.banned(role);
             }
             if (page != Page.SHOP && previous.team() != incoming.team()) preview.select(teamRole(incoming.team()), true);
-            if (!previous.joined() && incoming.joined()) changePage(false);
+            if (!previous.joined() && incoming.joined()) changePage(true);
             if (chatScroll > 0) {
                 var old = generalChat ? previous.generalChat() : previous.chat();
                 var next = generalChat ? incoming.generalChat() : incoming.chat();
@@ -280,7 +276,7 @@ public final class LobbyScreen extends Screen {
     }
 
     private static boolean controlsEqual(State a, State b) {
-        return (a.joined() || a.rooms().equals(b.rooms())) && a.exists() == b.exists() && a.joined() == b.joined() && a.host() == b.host()
+        return a.inviteCode().equals(b.inviteCode()) && a.visibility().equals(b.visibility()) && (a.joined() || a.rooms().equals(b.rooms())) && a.exists() == b.exists() && a.joined() == b.joined() && a.host() == b.host()
                 && a.random() == b.random() && a.editing() == b.editing() && a.phase() == b.phase()
                 && a.locked() == b.locked() && a.canEdit() == b.canEdit() && a.operator() == b.operator()
                 && a.minutes() == b.minutes() && a.team() == b.team()
@@ -305,12 +301,11 @@ public final class LobbyScreen extends Screen {
 
     private boolean canOpen(Page target) {
         return switch (target) {
-            case CREATE -> !state.joined() && state.phase() == Lockdown.Phase.LOBBY;
             case CLASSES -> editable();
             case SKINS -> !wardrobe || editable();
             case EXTRAS -> state.phase() == Lockdown.Phase.LOBBY;
             case RULES -> editable();
-            case BANS -> changesRules() && !state.rules().standard();
+            case BANS -> changesRules();
             case TIMES -> changesRules() && !state.rules().standard();
             case WATCH -> state.canWatch();
             default -> true;
@@ -347,7 +342,7 @@ public final class LobbyScreen extends Screen {
         if (page == Page.ONLINE && target != page) online.leave();
         if (target == Page.PLAY) pendingWorldAction = null;
         if (page == Page.EXTRAS && extrasSection == LobbyExtras.Section.MUSIC) LobbyMusic.endPreview();
-        if (page != target) changePage(target == Page.CREATE);
+        if (page != target) changePage(false);
         confirmClass = false;
         rotating = false;
         classPage = 0;
@@ -359,7 +354,6 @@ public final class LobbyScreen extends Screen {
             browsedShopClasses = false;
             shopSkills.reset();
         }
-        if (target == Page.CREATE) createMode = RoundRules.Mode.STANDARD;
         page = target;
         servers.reset();
         chatExpanded = false;
@@ -398,9 +392,8 @@ public final class LobbyScreen extends Screen {
             case ONLINE -> Math.min(290, Math.max(170, bottom - 65));
             case WATCH -> 153;
             case GAME, PUBLIC, SAVED -> 144;
-            case CREATE -> 153;
-            case CLASSES -> classGridEnd() + ROW + 4;
-            case RULES -> CLASS_GRID_TOP + (FacilitySystems.supported(state.rules()) ? 6 : state.rules().standard() ? 4 : 7) * ROW + 3;
+            case CLASSES -> classGridEnd() + 2 * ROW + 4;
+            case RULES -> CLASS_GRID_TOP + 7 * ROW + 3;
             case BANS -> classGridEnd() + ROW + 4;
             case TIMES -> 144;
             case SHOP, ADMIN, REWARDS, NEWS -> 184;
@@ -415,7 +408,7 @@ public final class LobbyScreen extends Screen {
                 case MUSIC -> 174;
                 case UPDATES -> 115;
                 case PALETTE -> 170;
-                case KEYS -> skillPage == 0 ? 222 : 122;
+                case KEYS -> 182;
                 case VOICE -> 171;
                 case ACOUSTICS -> 110;
             };
@@ -442,8 +435,14 @@ public final class LobbyScreen extends Screen {
         exit.owner = this;
         m_142416_(exit);
         if (!chatExpanded) buildReleases();
-        if (page == Page.GAME && state.phase() == Lockdown.Phase.LOBBY && !state.practice()
+        if (page == Page.GAME && state.phase() == Lockdown.Phase.LOBBY && !state.practice() && !state.joined()
                 || page == Page.PUBLIC || page == Page.SAVED) buildServerTabs();
+        if (state.joined() && state.phase() == Lockdown.Phase.LOBBY && !state.inviteCode().isEmpty() && !chatExpanded) {
+            button(second(), bottom + 7, half(), state.inviteCode() + " · Скопировать", true, false, () -> {
+                f_96541_.f_91068_.m_90911_(state.inviteCode());
+                notify("Код скопирован");
+            });
+        }
         if (canChat()) buildChat(focused);
         if (chatExpanded) return;
         if (!standalone() && state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
@@ -462,7 +461,6 @@ public final class LobbyScreen extends Screen {
             case GAME -> buildGame();
             case PUBLIC, SAVED -> servers.build(page == Page.SAVED, left, content + 2, right, bottom);
             case PROFILE -> buildProfile();
-            case CREATE -> buildCreate();
             case CLASSES -> buildClasses(false);
             case RULES -> buildRules();
             case BANS -> buildClasses(true);
@@ -620,36 +618,34 @@ public final class LobbyScreen extends Screen {
     void backToPlay() { navigate(standalone() ? Page.PLAY : Page.GAME); }
 
     private void openOnline(boolean rating) {
-        online.open(rating);
+        online.open(rating, false);
         navigate(Page.ONLINE);
     }
 
     private void buildPlay() {
         int y = content + 18;
-        button(left, y, half(), "Найти обычный матч", OnlineDirectory.configured(), true, () -> {
-            openOnline(false);
-            online.search(false);
-        });
-        button(second(), y, half(), "Найти рейтинговый матч", OnlineDirectory.configured() && !online.free(), false, () -> {
-            openOnline(false);
-            online.search(true);
-        });
-        button(left, y + ROW, half(), "Публичные серверы", true, false, () -> navigate(Page.PUBLIC));
+        button(left, y, half(), "Найти матч", true, true, () -> openOnline(false));
+        button(left, y + ROW, half(), "Создать лобби", true, false, () -> openWorld("create"));
+        button(left, y + 2 * ROW, half(), "Войти по коду", true, false, this::openInvite);
+        button(second(), y, half(), "Публичные серверы", true, false, () -> navigate(Page.PUBLIC));
         button(second(), y + ROW, half(), "Мои серверы", true, false, () -> navigate(Page.SAVED));
-        button(left, y + 2 * ROW, half(), "Каталог лобби · Войти по коду", true, false, () -> openOnline(false));
-        button(second(), y + 2 * ROW, half(), "Создать публичное лобби", true, false, () -> openWorld("create"));
-        button(second(), y + 3 * ROW, half(), online.modeLabel(), true, false, () -> {
-            online.cycleMode();
-            build();
-        });
-        if (ServerBrowser.essential()) button(left, y + 3 * ROW, half(), "Друзья в Essential", true, false,
-                () -> ServerBrowser.openEssential(this));
         if (MatchReturn.available()) {
-            button(left, y + 4 * ROW, right - left, MatchReturn.button(), true, true, () -> {
+            button(left, y + 3 * ROW, half(), MatchReturn.button(), true, false, () -> {
                 openOnline(false);
                 online.resume();
             });
         }
+    }
+
+    private void openInvite() {
+        online.open(false, true);
+        navigate(Page.ONLINE);
+    }
+
+    private void createDefault() {
+        var mode = RoundRules.Mode.STANDARD;
+        String suffix = f_96541_.m_91092_() != null && OnlineDirectory.configured() ? ":invite:1" : "";
+        HealthSync.request(Action.CREATE, mode.rules().minutes(), "standard" + suffix);
     }
 
     private void openWorld(String action) {
@@ -727,7 +723,7 @@ public final class LobbyScreen extends Screen {
             return;
         }
         if (!state.joined()) {
-            button(left, content + 23, half(), "Создать лобби", true, true, () -> navigate(Page.CREATE));
+            button(left, content + 23, half(), "Создать лобби", true, true, this::createDefault);
             int pages = Math.max(1, (state.rooms().size() + 2) / 3);
             roomPage = Math.min(roomPage, pages - 1);
             for (int i = 0; i < 3 && roomPage * 3 + i < state.rooms().size(); i++) {
@@ -746,96 +742,32 @@ public final class LobbyScreen extends Screen {
             }
             return;
         }
-        int x = left;
-        int teamWidth = (half() - GAP * 2) / 3;
-        for (Team team : Team.values()) {
-            button(x, content + 22, teamWidth, team.label, !state.random(), state.team() == team && !state.random(),
-                    () -> send(Action.TEAM, team.ordinal()));
-            x += teamWidth + GAP;
-        }
-        button(left, content + 42, half(), "Выбрать класс", true, false, () -> navigate(Page.CLASSES));
+        button(left, content + 25, half(), "Роль и класс", true, false, () -> navigate(Page.CLASSES));
         long emergencies = java.util.Arrays.stream(FacilitySystems.Emergency.values())
                 .filter(event -> state.enabled(event.modifier)).count();
         String rulesLabel = FacilitySystems.supported(state.rules()) ? "Правила · аварии " + emergencies : "Правила раунда";
-        button(left, content + 61, half(), rulesLabel, true, false, () -> navigate(Page.RULES));
+        button(left, content + 44, half(), rulesLabel, true, false, () -> navigate(Page.RULES));
         String own = ownName();
         boolean ready = state.ready().contains(own);
         String readiness = ready ? "Снять готовность" : state.spectators().contains(own) ? "В игру" : "Готов";
         int readyWidth = Math.min(75, half() / 2);
-        int leaveY = content + 80;
-        if (changesRules()) {
-            button(left, leaveY, half(), state.random() ? "Роли: случайно" : "Роли: вручную",
-                    true, state.random(), () -> send(Action.RANDOM, state.random() ? 0 : 1));
-            leaveY += 19;
-        }
-        if (state.host() || state.operator()) {
+        int leaveY = content + 63;
+        if (state.host()) {
             int players = state.participants();
-            boolean canStart = players >= 2 && state.ready().size() == players;
-            var start = button(left, leaveY, half() - readyWidth - GAP, "Старт · " + state.ready().size() + "/" + players,
-                    canStart, canStart, () -> send(Action.START, 0));
-            if (!canStart) start.m_257544_(Tooltip.m_257550_(label(players < 2 ? "Нужны два участника" : "Ожидание готовности участников")));
+            String blocker = players < 2 ? "Нужны два участника"
+                    : state.ready().size() != players ? "Все участники должны быть готовы" : "";
+            var start = button(left, leaveY, half() - readyWidth - GAP, "Начать раунд",
+                    blocker.isEmpty(), blocker.isEmpty(), () -> send(Action.START, 0));
+            if (!blocker.isEmpty()) start.m_257544_(Tooltip.m_257550_(label(blocker)));
             button(left + half() - readyWidth, leaveY, readyWidth, ready ? "Готов ✓" : readiness, true, ready,
                     () -> send(Action.READY, ready ? 0 : 1));
-            leaveY += 19;
-        }
-        if (!changesRules()) {
+            leaveY += 28;
+        } else {
             button(left, leaveY, half(), readiness, true, ready, () -> send(Action.READY, ready ? 0 : 1));
             leaveY += 19;
         }
         button(left, leaveY, half(), "Выйти из лобби", true, false, () -> send(Action.LEAVE, 0));
         button(second(), Math.min(content + 107, bottom - 3 * ROW), half(), "Интерактивное лобби", true, false, () -> send(Action.INTERACTIVE_LOBBY, 0));
-    }
-
-    private String visibility = "";
-    private boolean allowOnlineWatch = true;
-
-    private void buildCreate() {
-        for (var mode : RoundRules.Mode.values()) {
-            button(left, content + 20 + mode.ordinal() * ROW, half(), mode.label, true, createMode == mode, () -> {
-                createMode = mode;
-                if (mode == RoundRules.Mode.FREE && visibility.equals("ranked")) visibility = "public";
-                build();
-            });
-        }
-        String[] labels = {"Локальное", "Публичное", "По приглашению", "Публичное · рейтинговое"};
-        String[] values = {"", "public", "invite", "ranked"};
-        for (int i = 0; i < values.length; i++) {
-            String value = values[i];
-            boolean available = i == 0 || f_96541_.m_91092_() != null && OnlineDirectory.configured()
-                    && (i != 3 || createMode != RoundRules.Mode.FREE);
-            button(second(), content + 20 + i * ROW, half(), labels[i], available, visibility.equals(value), () -> {
-                visibility = value;
-                build();
-            });
-        }
-        if (createMode == RoundRules.Mode.FREE) {
-            durationInput = minutesField(second(), content + 100, Math.min(60, half()), createMinutes);
-            durationInput.m_94151_(value -> createMinutes = value);
-        }
-        if (!visibility.isEmpty()) {
-            button(second(), content + (createMode == RoundRules.Mode.FREE ? 120 : 100), half(),
-                    allowOnlineWatch ? "Зрители разрешены" : "Зрители отключены", true, allowOnlineWatch, () -> {
-                        allowOnlineWatch = !allowOnlineWatch;
-                        build();
-                    });
-        }
-        button(left, content + 100, half(), "Создать игру", true, true, () -> {
-            switch (createMode) {
-                case STANDARD -> create(25, "standard");
-                case PLUS -> create(40, "plus");
-                case INFECTION -> create(25, "infection");
-                case FREE -> submitDuration();
-            }
-        });
-    }
-
-    private void create(int minutes, String mode) {
-        if (!visibility.isEmpty() && !OnlineClient.publish()) {
-            notify("Не удалось открыть локальное подключение или настроить общий сервис.");
-            return;
-        }
-        HealthSync.request(Action.CREATE, minutes, visibility.isEmpty() ? mode
-                : mode + ":" + visibility + ":" + (allowOnlineWatch ? "1" : "0"));
     }
 
     private void buildProfile() {
@@ -1076,7 +1008,12 @@ public final class LobbyScreen extends Screen {
     }
 
     private void buildClasses(boolean bans) {
-        int base = content + CLASS_GRID_TOP;
+        if (!bans) {
+            int width = (right - left - 2 * GAP) / 3;
+            for (var team : Team.values()) button(left + team.ordinal() * (width + GAP), content + 11, width,
+                    team.label, !state.random(), state.team() == team && !state.random(), () -> send(Action.TEAM, team.ordinal()));
+        }
+        int base = content + CLASS_GRID_TOP + (bans ? 0 : ROW);
         int first = classPage * rowsPerPage();
         int hunters = 0, survivors = 0;
         for (Lockdown.Role role : CLASS_ORDER) {
@@ -1089,7 +1026,7 @@ public final class LobbyScreen extends Screen {
             boolean selected = role.ordinal() == (role.hunter ? state.hunterClass() : state.survivorClass());
             boolean locked = !state.stats().unlocked(role);
             String title = bans ? (banned ? "× " : "✓ ") + role.label : role.label;
-            boolean enabled = bans ? changesRules() && !state.rules().standard() : !banned && !locked;
+            boolean enabled = bans ? changesRules() : !banned && !locked;
             var widget = (FlatButton) button(x, y, half(), title, enabled,
                     bans ? banned : selected, () -> {
                         preview.select(role, true);
@@ -1104,11 +1041,11 @@ public final class LobbyScreen extends Screen {
             if (bans) widget.m_257544_(Tooltip.m_257550_(label(banned ? "Запрещён" : "Разрешён")));
         }
         if (page == Page.CLASSES && !skinRoles(true).isEmpty()) {
-            button(second(), content + classGridEnd() + 3, half(), "Скины охотников", true, false, () -> openSkins(true));
+            button(second(), content + classGridEnd() + ROW + 3, half(), "Скины охотников", true, false, () -> openSkins(true));
         }
         int pages = classPages();
         if (pages > 1) {
-            int y = content + classGridEnd() + 3;
+            int y = content + classGridEnd() + (bans ? 0 : ROW) + 3;
             button(left, y, page == Page.CLASSES ? half() / 2 - 2 : half(), "‹  " + (classPage + 1) + "/" + pages, classPage > 0, false, () -> {
                 classPage--;
                 build();
@@ -1132,16 +1069,26 @@ public final class LobbyScreen extends Screen {
             button(left + 56, y + ROW, 28, "+5", state.minutes() < 60, false,
                     () -> send(Action.DURATION, Math.min(60, state.minutes() + 5)));
             button(left, y + 2 * ROW, half(), "Задержка и выходы", true, false, () -> navigate(Page.TIMES));
-            button(left, y + 3 * ROW, half(), "Доступные классы", true, false, () -> navigate(Page.BANS));
         }
+        button(left, y + 3 * ROW, half(), "Доступные классы", changesRules(), false, () -> navigate(Page.BANS));
         for (var mode : RoundRules.Mode.values()) {
             button(second(), y + mode.ordinal() * ROW, half(), mode.label, changesRules(), state.rules().mode() == mode,
                     () -> send(Action.MODE, mode.ordinal()));
         }
+        int options = y + 4 * ROW;
+        button(second(), options, half(), "Доступ · " + visibilityName(state.visibility()),
+                state.host(), false, () -> {
+                    var choices = java.util.List.of("", "invite", "public", "ranked");
+                    int next = (choices.indexOf(state.visibility()) + 1) % choices.size();
+                    if (next == 3 && !state.rules().standard()) next = 0;
+                    send(Action.VISIBILITY, 0, choices.get(next));
+                });
+        button(second(), options + ROW, half(), state.random() ? "Роли · случайно" : "Роли · вручную",
+                changesRules(), state.random(), () -> send(Action.RANDOM, state.random() ? 0 : 1));
         if (FacilitySystems.supported(state.rules())) {
             for (var event : FacilitySystems.Emergency.values()) {
                 var modifier = event.modifier;
-                button(left, y + (event.ordinal() + 3) * ROW, half(),
+                button(left, y + (event.ordinal() + 4) * ROW, half(),
                         (state.enabled(modifier) ? "✓ " : "□ ") + event.label, changesRules(), state.enabled(modifier),
                         () -> send(Action.MODIFIER, modifier.ordinal()));
             }
@@ -1153,6 +1100,15 @@ public final class LobbyScreen extends Screen {
                     (state.enabled(modifier) ? "✓ " : "") + modifier.label, changesRules() && !state.rules().standard(), state.enabled(modifier),
                     () -> send(Action.MODIFIER, modifier.ordinal()));
         }
+    }
+
+    private static String visibilityName(String value) {
+        return switch (value) {
+            case "invite" -> "По приглашению";
+            case "public" -> "Публичное";
+            case "ranked" -> "Рейтинговое";
+            default -> "Локальное";
+        };
     }
 
     private static final String[] TIME_LABELS = {
@@ -1201,8 +1157,7 @@ public final class LobbyScreen extends Screen {
             notify("Введите от 1 до 60 минут.");
             return;
         }
-        if (page == Page.RULES) send(Action.DURATION, minutes);
-        else create(minutes, "free");
+        send(Action.DURATION, minutes);
     }
 
     void focusChat() {
@@ -1530,40 +1485,19 @@ public final class LobbyScreen extends Screen {
         } else if (settings == Settings.PALETTE) {
             buildPalette(y);
         } else {
-            var roles = ClassSkills.ALL.stream().map(ClassSkills.Skill::role).distinct().toList();
-            button(left, y, half(), "Общие", true, skillPage == 0, () -> {
-                skillPage = 0;
-                rebinding = null;
-                build();
-            });
-            button(second(), y, half(), (skillPage == 0 ? "Навыки классов" : roles.get(skillPage - 1).label) + "  ›",
-                    true, skillPage != 0, () -> {
-                        skillPage = skillPage % roles.size() + 1;
-                        rebinding = null;
-                        build();
-                    });
-            y += 20;
-            if (skillPage > 0) {
-                for (var skill : ClassSkills.forRole(roles.get(skillPage - 1))) {
-                    var key = LobbyClient.SKILLS.get(skill);
-                    var widget = button(left, y + skill.index() * 20, right - left,
-                            skill.name() + " · " + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
-                            true, rebinding == key, () -> { rebinding = key; build(); });
-                    ((FlatButton) widget).binding = key;
-                }
-                return;
-            }
             KeyMapping[] keys = LobbyClient.keys();
-            String[] names = {"Меню", "Чат лобби", "Навык класса", "Медик — шприц", "Медик — пелена", "Мелоди — бумбокс", "Наблюдение",
-                    "Граб", "Удар", "Обоняние", "Проникновение", "Смягчение", "Навык из колеса", "Ползание", "Бросок ошмётка"};
+            String[] names = {"Меню", "Чат лобби", "Способность 1", "Способность 2", "Способность 3", "Наблюдение",
+                    "Граб", "Удар", "Обоняние", "Смягчение", "Ползание"};
             for (int i = 0; i < keys.length; i++) {
                 KeyMapping key = keys[i];
                 int x = i % 2 == 0 ? left : second();
-                var widget = button(x, y + i / 2 * 20, half(), names[i] + " · "
+                var clash = LobbyClient.conflictFor(key, f_96541_);
+                var widget = button(x, y + i / 2 * 20, half(), (clash == null ? "" : "! ") + names[i] + " · "
                                 + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
                         true, rebinding == key, () -> { rebinding = key; build(); });
                 ((FlatButton) widget).binding = key;
-                widget.m_257544_(Tooltip.m_257550_(label(names[i] + " · " + BindingLabel.of(key))));
+                widget.m_257544_(Tooltip.m_257550_(label(names[i] + " · " + BindingLabel.of(key)
+                        + (clash == null ? "" : " · Конфликт с " + Component.m_237115_(clash.m_90860_()).getString()))));
             }
         }
     }
@@ -1661,6 +1595,7 @@ public final class LobbyScreen extends Screen {
         pose.m_85849_();
         if (opening < 1) graphics.m_280618_();
         if (!chatExpanded && page == Page.PROFILE) motion.stats(graphics, second(), statsY, half(), 13, 14);
+        if (standalone() && opening >= 1) line(graphics, DirectoryHttp.VERSION, menuX, Math.min(titleY + titleHeight + 3, content - 10), 70, MUTED);
 
         if (connection != null) {
             line(graphics, connection, left, content + 29, half(), LIGHT);
@@ -1879,20 +1814,21 @@ public final class LobbyScreen extends Screen {
                             + " · " + match.points() + " ОА", left, content + 18 + i * 17, right - left, LIGHT);
                 }
             }
-            case GAME -> renderGame(graphics);
-            case PUBLIC, SAVED -> servers.render(graphics, page == Page.SAVED);
-            case PROFILE -> ProfileCard.of(state.stats().extras()).draw(graphics, f_96547_, ownName(), left, content - 14, half(), 27);
-            case EXTRAS -> extrasPanel.render(graphics, mouseX, mouseY);
-            case CREATE -> {
-                line(graphics, "Новое лобби", left, content + 5, right - left, LIGHT);
-                String summary = switch (createMode) {
-                    case STANDARD -> "До 6 игроков · 25 мин";
-                    case PLUS -> "До 6 игроков · 40 мин · ×1,5 ОА";
-                    case INFECTION -> "1–2 мимика · 25 мин";
-                    case FREE -> "До 20 игроков · без ОА";
-                };
-                line(graphics, summary, second(), content + 24, half(), MUTED);
+            case GAME -> {
+                renderGame(graphics);
+                if (state.joined() && state.phase() == Lockdown.Phase.LOBBY && state.host()) {
+                    String reason = state.participants() < 2 ? "Нужны два участника"
+                            : state.ready().size() < state.participants() ? "Все участники должны быть готовы" : "";
+                    line(graphics, reason, left, content + 82, half(), MUTED);
+                }
             }
+            case PUBLIC, SAVED -> servers.render(graphics, page == Page.SAVED);
+            case PROFILE -> {
+                ProfileCard.of(state.stats().extras()).draw(graphics, f_96547_, ownName(), left, content - 14, half(), 27);
+                line(graphics, SharedShop.label(), second(), content - 12, half(), MUTED);
+                if (SharedShop.active()) line(graphics, SharedShop.status(), second(), content, half(), MUTED);
+            }
+            case EXTRAS -> extrasPanel.render(graphics, mouseX, mouseY);
             case TIMES -> {
                 line(graphics, "Время от начала раунда", left, content + 3, right - left, LIGHT);
                 for (int i = 0; i < TIME_LABELS.length; i++) {
@@ -1903,7 +1839,7 @@ public final class LobbyScreen extends Screen {
                 line(graphics, "Классы выживших", left, content, half(), MUTED);
                 line(graphics, "Классы охотников", second(), content, half(), MUTED);
                 if (page == Page.CLASSES && classPages() == 1) {
-                    line(graphics, "Выбор виден только вам", left, content + classGridEnd() + 7, half(), MUTED);
+                    line(graphics, "Выбор виден только вам", left, content + classGridEnd() + ROW + 7, half(), MUTED);
                 }
             }
             case RULES -> {
@@ -1918,7 +1854,7 @@ public final class LobbyScreen extends Screen {
                         line(graphics, "Таймеры ×2 · ОА ×1,5", left, y + ROW + 2, half(), MUTED);
                     }
                 } else {
-                    line(graphics, "Очки отключены", second(), y + 4 * ROW + 2, half(), MUTED);
+                    line(graphics, "Очки отключены", second(), y + 6 * ROW + 2, half(), MUTED);
                 }
             }
             case WATCH -> line(graphics, state.watchable().isEmpty() ? "Активных игроков нет" : "Выберите игрока",
@@ -1946,7 +1882,7 @@ public final class LobbyScreen extends Screen {
                     line(graphics, "ЛКМ · вращать", second() + 6, bottom - 15, half() - 8, MUTED);
                 }
                 line(graphics, "Баланс · " + RoundPoints.format(SharedShop.balance(state.stats())), left, content, half(), LIGHT);
-                line(graphics, SharedShop.label(), second(), content, half(), MUTED);
+                line(graphics, SharedShop.label() + (SharedShop.active() ? " · " + SharedShop.status() : ""), second(), content, half(), MUTED);
             }
             case SETTINGS -> {
                 if (settings == Settings.UPDATES) {
@@ -1959,7 +1895,7 @@ public final class LobbyScreen extends Screen {
                     line(graphics, status, left, content + 155, right - left, MUTED);
                 } else if (settings == Settings.KEYS) {
                     line(graphics, "Клавиатура или мышь. Backspace очищает, Esc отменяет.",
-                            left, content + (skillPage == 0 ? 204 : 104), right - left, MUTED);
+                            left, content + 163, right - left, MUTED);
                 }
             }
         }
@@ -1999,7 +1935,7 @@ public final class LobbyScreen extends Screen {
                     second(), content + 5, half(), MUTED);
             return;
         }
-        if (content >= 96) line(graphics, state.random() ? "Роли распределяются случайно" : "Ваша роль в раунде",
+        if (content >= 96) line(graphics, state.random() ? "Роли распределяются случайно" : state.team().label,
                 left, content + 5, half(), LIGHT);
         line(graphics, "Игроки · " + state.participants(), second(), content + 5, half(), LIGHT);
         line(graphics, state.rules().mode().label + " · " + state.minutes() + " мин", second(), content + 18, half(), MUTED);
@@ -2008,11 +1944,6 @@ public final class LobbyScreen extends Screen {
         motion.roster(graphics, state, second() + 3, content + 32, half() - 6, rows, rosterScroll);
         if (!state.random()) {
             Team target = state.team();
-            int col = (half() - GAP * 2) / 3;
-            if (mouseY >= content + 22 && mouseY < content + 39 && mouseX >= left && mouseX < left + half()) {
-                int index = Math.min(2, (mouseX - left) / (col + GAP));
-                target = Team.values()[index];
-            }
             if (hoveredTeam != target) {
                 hoveredTeam = target;
                 preview.select(teamRole(target), target == state.team());
@@ -2144,6 +2075,7 @@ public final class LobbyScreen extends Screen {
             build();
             return true;
         }
+        if (page == Page.ONLINE && online.key(key, modifiers)) return true;
         if (page == Page.TIMES && (key == 257 || key == 335)
                 && java.util.Arrays.stream(timeInputs).anyMatch(EditBox::m_142518_)) {
             submitTimes();
@@ -2192,7 +2124,10 @@ public final class LobbyScreen extends Screen {
             navigate(extrasReturn);
             return;
         }
-        if (page == Page.PROFILE) navigate(Page.GAME);
+        if (page == Page.BANS || page == Page.TIMES) navigate(Page.RULES);
+        else if (page == Page.SKINS && wardrobe) navigate(Page.CLASSES);
+        else if (page == Page.PROFILE || page == Page.CLASSES || page == Page.RULES || page == Page.SHOP
+                || page == Page.SKINS || page == Page.SETTINGS || page == Page.REWARDS || page == Page.NEWS) navigate(Page.GAME);
         else if (!HealthSync.lobby.locked()) super.m_7379_();
     }
 

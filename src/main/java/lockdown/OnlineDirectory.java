@@ -6,7 +6,7 @@ import java.util.concurrent.CompletableFuture;
 
 final class OnlineDirectory {
     record Room(String id, String name, String mode, String version, String compat, int online,
-                int capacity, String status, boolean watchable, boolean ranked) {}
+                int capacity, String status, boolean watchable, boolean ranked, String storage) {}
     record Ticket(String id, String name, String ticket, String relay, int port, boolean tls, boolean local,
                   String player, boolean websocket) {}
     record Leader(String name, int rating) {}

@@ -122,7 +122,7 @@ final class ClassGuide {
     private static void skill(List<Entry> list, Role role, int index, String detail) {
         var skill = ClassSkills.forRole(role).get(index);
         String cost = skill.cost() == 0 ? "" : " · Кровь " + skill.cost();
-        active(list, skill.icon(), skill.name() + cost, LobbyClient.SKILLS.get(skill), skill.cooldown(), detail);
+        active(list, skill.icon(), skill.name() + cost, LobbyClient.ability(skill.index()), skill.cooldown(), detail);
     }
 
     private static void hunter(List<Entry> list, Role role, int pace, boolean includeBase) {

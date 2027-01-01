@@ -26,11 +26,20 @@ final class PlayerProgress {
         owner = update.owner();
         failed = false;
         var client = Minecraft.m_91087_();
+        if (mode == WorldStats.Mode.MOD && client.f_91074_ != null) {
+            ShopProof.issue(update.session(), client.f_91074_.m_20148_()).whenComplete((proof, error) -> client.execute(() -> {
+                if (mode != WorldStats.Mode.MOD || client.f_91074_ == null) return;
+                if (error == null) HealthSync.reply(new ProgressSync.Reply(update.session(), update.sequence(),
+                        LobbyProtocol.Stats.EMPTY, proof));
+                else failed = true;
+            }));
+            return;
+        }
         if (mode != WorldStats.Mode.PLAYER || client.f_91074_ == null) return;
         var directory = Path.of(System.getProperty("user.home"), ".changed-lockdown", "profiles");
         try {
             var stats = apply(directory, client.f_91074_.m_20148_(), update);
-            HealthSync.reply(new ProgressSync.Reply(update.session(), update.sequence(), SharedShop.stats(stats, false)));
+            HealthSync.reply(new ProgressSync.Reply(update.session(), update.sequence(), stats));
         } catch (IOException | RuntimeException error) {
             failed = true;
             System.getLogger("Lockdown").log(System.Logger.Level.ERROR, "Player profile unavailable", error);

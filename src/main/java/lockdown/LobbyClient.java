@@ -2,7 +2,6 @@ package lockdown;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import de.maxhenkel.voicechat.voice.client.KeyEvents;
-import net.ltxprogrammer.changed.init.ChangedKeyMappings;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -31,26 +30,26 @@ public final class LobbyClient {
         if (channel == net.minecraft.sounds.SoundSource.MUSIC || channel == net.minecraft.sounds.SoundSource.RECORDS)
             event.setSound(null);
     }
-    static final java.util.Map<ClassSkills.Skill, KeyMapping> SKILLS = new java.util.LinkedHashMap<>();
-    static {
-        int[] defaults = {71, 90, 88};
-        for (var skill : ClassSkills.ALL) {
-            SKILLS.put(skill, new KeyMapping("key.lockdown." + skill.icon(), defaults[skill.index()], CATEGORY));
-        }
-    }
+    private static final KeyMapping[] ABILITIES = {
+            new KeyMapping("key.lockdown.ability_1", 71, CATEGORY),
+            new KeyMapping("key.lockdown.ability_2", 90, CATEGORY),
+            new KeyMapping("key.lockdown.ability_3", 88, CATEGORY)
+    };
+
+    static KeyMapping ability(int index) { return ABILITIES[index]; }
 
     static final KeyMapping MENU = new KeyMapping("key.lockdown.menu", 295, CATEGORY);
     static final KeyMapping CHAT = new KeyMapping("key.lockdown.chat", 293, CATEGORY);
-    static final KeyMapping SURVIVOR_ABILITY = new KeyMapping("key.lockdown.ability", 71, CATEGORY);
-    static final KeyMapping MEDIC_SYRINGE = new KeyMapping("key.lockdown.medic_syringe", 74, CATEGORY);
-    static final KeyMapping MELODY_SETUP = new KeyMapping("key.lockdown.melody_setup", 77, CATEGORY);
-    static final KeyMapping MEDIC_VEIL = new KeyMapping("key.lockdown.medic_veil", 75, CATEGORY);
+    static final KeyMapping SURVIVOR_ABILITY = ability(0);
+    static final KeyMapping MEDIC_SYRINGE = ability(0);
+    static final KeyMapping MELODY_SETUP = ability(1);
+    static final KeyMapping MEDIC_VEIL = ability(1);
     static final KeyMapping HUNTER_GRAB = new KeyMapping("key.lockdown.grab", 86, CATEGORY);
     static final KeyMapping HUNTER_STRIKE = new KeyMapping("key.lockdown.strike", InputConstants.Type.MOUSE, 0, CATEGORY);
     static final KeyMapping HUNTER_SCENT = new KeyMapping("key.lockdown.scent", 72, CATEGORY);
-    static final KeyMapping HUNTER_PASSAGE = new KeyMapping("key.lockdown.passage", 66, CATEGORY);
+    static final KeyMapping HUNTER_PASSAGE = ability(2);
     static final KeyMapping HUNTER_SOFTEN = new KeyMapping("key.lockdown.soften", 78, CATEGORY);
-    static final KeyMapping MIMIC_SHARD = new KeyMapping("key.lockdown.shard", 88, CATEGORY);
+    static final KeyMapping MIMIC_SHARD = ability(1);
     static final KeyMapping WATCH = new KeyMapping("key.lockdown.watch", 296, CATEGORY);
     static final KeyMapping CRAWL = new KeyMapping("key.lockdown.crawl", 67, CATEGORY);
     private static int opened;
@@ -59,28 +58,30 @@ public final class LobbyClient {
     public static final class Registration {
         @SubscribeEvent
         public static void register(RegisterKeyMappingsEvent event) {
-            SKILLS.values().forEach(event::register);
+            for (var key : ABILITIES) event.register(key);
             event.register(MENU);
             event.register(CHAT);
-            event.register(SURVIVOR_ABILITY);
-            event.register(MEDIC_SYRINGE);
-            event.register(MEDIC_VEIL);
-            event.register(MELODY_SETUP);
             event.register(WATCH);
             event.register(CRAWL);
             event.register(HUNTER_GRAB);
             event.register(HUNTER_STRIKE);
             event.register(HUNTER_SCENT);
-            event.register(HUNTER_PASSAGE);
-            event.register(MIMIC_SHARD);
             event.register(HUNTER_SOFTEN);
         }
     }
 
     static KeyMapping[] keys() {
-        return new KeyMapping[]{MENU, CHAT, SURVIVOR_ABILITY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SETUP, WATCH,
-                HUNTER_GRAB, HUNTER_STRIKE, HUNTER_SCENT, HUNTER_PASSAGE,
-                HUNTER_SOFTEN, ChangedKeyMappings.USE_ABILITY, CRAWL, MIMIC_SHARD};
+        return new KeyMapping[]{MENU, CHAT, ability(0), ability(1), ability(2), WATCH,
+                HUNTER_GRAB, HUNTER_STRIKE, HUNTER_SCENT, HUNTER_SOFTEN, CRAWL};
+    }
+
+    static KeyMapping conflictFor(KeyMapping binding, Minecraft client) {
+        if (binding.m_90862_()) return null;
+        for (var existing : client.f_91066_.f_92059_) {
+            if (existing != binding && binding.m_90850_(existing) && !(binding == HUNTER_STRIKE && existing == client.f_91066_.f_92096_))
+                return existing;
+        }
+        return null;
     }
 
     static boolean bind(KeyMapping binding, int key, int scan, Minecraft client) {
@@ -94,24 +95,8 @@ public final class LobbyClient {
 
     static KeyMapping conflict;
 
-    private static Lockdown.Role skillRole(KeyMapping mapping) {
-        for (var entry : SKILLS.entrySet()) if (entry.getValue() == mapping) return entry.getKey().role();
-        return null;
-    }
-
-    static boolean differentClass(KeyMapping first, KeyMapping second) {
-        var a = skillRole(first);
-        var b = skillRole(second);
-        if (a != null && b != null) return a != b;
-        var role = a != null ? a : b;
-        var other = a != null ? second : first;
-        return role != null && (other == SURVIVOR_ABILITY || other == MIMIC_SHARD || other == MEDIC_SYRINGE
-                || other == MEDIC_VEIL || other == MELODY_SETUP || other == HUNTER_SCENT && role == Lockdown.Role.POSSESSED);
-    }
-
     private static boolean bindInput(KeyMapping binding, InputConstants.Key input, Minecraft client) {
         for (var existing : client.f_91066_.f_92059_) {
-            if (differentClass(binding, existing)) continue;
             if (binding == HUNTER_STRIKE && existing == client.f_91066_.f_92096_) continue;
             if (existing != binding && existing.m_90865_().equals(input.m_84874_())
                     && input != InputConstants.f_84822_) {
@@ -162,6 +147,8 @@ public final class LobbyClient {
             return;
         }
 
+        if (HealthSync.clientStamina().maximum() > 0 && !RunClient.held() && client.f_91074_.m_20142_())
+            client.f_91074_.m_6858_(false);
         FacilityDisplay.tick(client);
         if (PlayerProgress.owner && PlayerProgress.mode == WorldStats.Mode.UNSET
                 && !(client.f_91080_ instanceof ProgressScreen)) {
@@ -210,7 +197,6 @@ public final class LobbyClient {
         while (WATCH.m_90859_()) {
             if (state.canWatch() && client.f_91080_ == null) client.m_91152_(new LobbyScreen(LobbyScreen.Page.WATCH));
         }
-        for (var key : SKILLS.values()) while (key.m_90859_()) {}
         for (KeyMapping ability : DIRECT_ABILITIES) {
             while (ability.m_90859_()) {
                 // Raw input triggers direct abilities even when Minecraft shares a key binding.
@@ -229,6 +215,10 @@ public final class LobbyClient {
             event.setNewScreen(new LobbyScreen(title));
             return;
         }
+        if (screen != null && screen.getClass() == net.minecraft.client.gui.screens.OptionsScreen.class) {
+            event.setNewScreen(new VanillaSettingsScreen(event.getCurrentScreen()));
+            return;
+        }
         if (screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen disconnect) {
             var menu = new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
             menu.notify(((lockdown.mixin.DisconnectAccessor) disconnect).lockdown$reason().getString());
@@ -245,7 +235,9 @@ public final class LobbyClient {
 
     @SubscribeEvent
     public static void addEditorExit(ScreenEvent.Init.Post event) {
-        if (!(event.getScreen() instanceof PauseScreen screen) || !HealthSync.lobby.editing()) return;
+        if (!(event.getScreen() instanceof PauseScreen screen)) return;
+        if (screen.f_96544_ < 260) ScreenTheme.compactPause(screen);
+        if (!HealthSync.lobby.editing()) return;
         int width = 148;
         event.addListener(Button.m_253074_(Component.m_237113_("Вернуться в лобби"),
                 button -> {
@@ -255,7 +247,7 @@ public final class LobbyClient {
                 .m_252987_(screen.f_96543_ - width - 8, screen.f_96544_ - 28, width, 20).m_253136_());
     }
 
-    private static final KeyMapping[] DIRECT_ABILITIES = {SURVIVOR_ABILITY, MEDIC_SYRINGE, MEDIC_VEIL, MELODY_SETUP, HUNTER_GRAB, HUNTER_STRIKE, HUNTER_SCENT, HUNTER_PASSAGE, CRAWL, MIMIC_SHARD, HUNTER_SOFTEN};
+    private static final KeyMapping[] DIRECT_ABILITIES = {ability(0), ability(1), ability(2), HUNTER_GRAB, HUNTER_STRIKE, HUNTER_SCENT, CRAWL, HUNTER_SOFTEN};
 
     @SubscribeEvent
     public static void directKeyboard(InputEvent.Key event) {
@@ -328,8 +320,12 @@ public final class LobbyClient {
         }
         var role = ClassSkills.role(icon);
         if (role != null && role.specialist()) {
+            if (role.hunter && matches.test(ability(2)) && client.f_91074_.m_6144_()) {
+                if (allowed) HealthSync.request(LobbyProtocol.Action.HUNTER_SKILL, HunterAbility.Skill.PASSAGE.ordinal(), "");
+                return true;
+            }
             for (var skill : ClassSkills.forRole(role)) {
-                if (!matches.test(SKILLS.get(skill))) continue;
+                if (!matches.test(ability(skill.index()))) continue;
                 if (allowed) HealthSync.request(LobbyProtocol.Action.CLASS_SKILL, skill.index(), "");
                 return true;
             }

@@ -168,6 +168,15 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     assert.equal((await ok(0, { op: 'catalog' })).rating, 1000);
     await change('undo', correction.id, {});
     assert.equal((await ok(0, { op: 'catalog' })).rating, score.rating);
+    const session = '9f063d9b-0f38-47fc-9e2d-72b5c8827811';
+    const { proof } = await ok(2, { op: 'shop_ticket', session });
+    assert.equal((await request(2, {op: 'shop_ticket', session, player: session})).status, 403);
+    assert.equal((await request(0, {op: 'shop_redeem', proof, session, player: ownerUuid, name:'Guest'})).status, 403);
+    const redeem = { op: 'shop_redeem', session, proof, player: ownerUuid };
+    assert.equal((await request(0, { ...redeem, player: session })).status, 403);
+    assert.equal((await request(0, { ...redeem, session: ownerUuid })).status, 403);
+    assert.equal((await ok(0, redeem)).points, 0);
+    assert.equal((await request(0, redeem)).status, 403);
     const freeRoom = { ...heartbeat, local: 2, mode: 'FREE', public: true, map: 'b01' };
     await ok(0, freeRoom);
     await ok(1, { op: 'join', room: 'host.2', compat: 'test' });

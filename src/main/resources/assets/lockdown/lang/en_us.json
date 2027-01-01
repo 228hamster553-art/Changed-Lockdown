@@ -1,4 +1,7 @@
 {
+  "key.lockdown.ability_1": "Ability 1",
+  "key.lockdown.ability_2": "Ability 2",
+  "key.lockdown.ability_3": "Ability 3",
   "key.lockdown.soften": "Soften",
   "block.lockdown.supply_box_open": "Open supply box",
   "block.lockdown.supply_box": "Supply box",

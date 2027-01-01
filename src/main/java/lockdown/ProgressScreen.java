@@ -16,10 +16,11 @@ final class ProgressScreen extends Screen {
 
     @Override
     protected void m_7856_() {
-        int left = f_96543_ / 2 - 140;
-        int y = f_96544_ / 2 - 44;
-        for (var mode : new WorldStats.Mode[]{WorldStats.Mode.WORLD, WorldStats.Mode.PLAYER}) {
-            var button = new LobbyScreen.FlatButton(left, y, 280, mode.label, mode == PlayerProgress.mode, () -> {
+        int width = Math.min(280, f_96543_ - 16);
+        int left = (f_96543_ - width) / 2;
+        int y = f_96544_ / 2 - 64;
+        for (var mode : new WorldStats.Mode[]{WorldStats.Mode.WORLD, WorldStats.Mode.PLAYER, WorldStats.Mode.MOD}) {
+            var button = new LobbyScreen.FlatButton(left, y, width, mode.label, mode == PlayerProgress.mode, () -> {
                 HealthSync.request(LobbyProtocol.Action.SAVE_MODE, mode.ordinal(), "");
                 if (!first) m_7379_();
             });
@@ -30,12 +31,12 @@ final class ProgressScreen extends Screen {
 
     @Override
     public void m_88315_(GuiGraphics g, int x, int y, float partial) {
-        g.m_280509_(0, 0, f_96543_, f_96544_, 0xff101214);
-        int cx = f_96543_ / 2, top = f_96544_ / 2 - 44;
+        LobbyBackground.render(g, f_96543_, f_96544_, LobbyScreen.palette().background);
+        int cx = f_96543_ / 2, top = f_96544_ / 2 - 64;
         g.m_280137_(f_96547_, "Где хранить прогресс игроков?", cx, top - 28, LobbyScreen.LIGHT);
         g.m_280137_(f_96547_, "Отдельный профиль для этого мира", cx, top + 22, LobbyScreen.MUTED);
-        g.m_280137_(f_96547_, "Общий профиль игрока для всех таких миров", cx, top + 66, LobbyScreen.MUTED);
-        g.m_280137_(f_96547_, "Режим действует для всех игроков мира", cx, top + 94, LobbyScreen.MUTED);
+        g.m_280137_(f_96547_, "Переносится вместе с файлом игрока", cx, top + 66, LobbyScreen.MUTED);
+        g.m_280137_(f_96547_, "Общий профиль сервиса Changed: Lockdown", cx, top + 110, LobbyScreen.MUTED);
         super.m_88315_(g, x, y, partial);
     }
 
