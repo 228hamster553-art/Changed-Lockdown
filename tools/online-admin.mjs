@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
-export function administration(shop, runtime, failure) {
-    const previews = new Map();
+export function administration(shop, runtime, failure, previews = new Map()) {
     const knownModes = new Set(['STANDARD', 'PLUS', 'INFECTION', 'FREE']);
     const key = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,79}$/i.test(value);
     const int = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;

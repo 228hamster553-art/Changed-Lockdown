@@ -140,19 +140,20 @@ final class SharedShop {
 
     private static void request(Map<String, String> body) {
         if (!OnlineDirectory.configured()) {
-            status = "Укажите адрес сервиса и токен в конфиге.";
+            status = "Сервис Lockdown ещё не готов.";
             return;
         }
         busy = true;
-        next = System.nanoTime() + 10_000_000_000L;
+        next = System.nanoTime() + 60_000_000_000L;
         var client = Minecraft.m_91087_();
         OnlineDirectory.request(body, Profile.class)
                 .whenComplete((reply, failure) -> client.execute(() -> {
                     busy = false;
                     if (failure != null || reply == null || reply.owned == null || reply.music == null || reply.history == null) {
+                        next = System.nanoTime() + 15_000_000_000L;
                         var cause = DirectoryHttp.cause(failure);
                         status = cause instanceof DirectoryHttp.ServiceError || cause instanceof IllegalStateException
-                                ? cause.getMessage() : "Магазин недоступен. Проверьте подключение.";
+                                ? cause.getMessage() : "Сервис Lockdown недоступен.";
                     } else {
                         boolean changed = !reply.equals(profile);
                         boolean entitlements = profile == null || !reply.owned.equals(profile.owned)

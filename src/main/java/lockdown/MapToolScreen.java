@@ -57,28 +57,31 @@ final class MapToolScreen extends Screen {
     protected void m_7856_() {
         m_169413_();
         choices.clear();
-        width = Math.min(364, f_96543_ - 16);
+        var box = MenuFrame.dock(this);
+        width = box.width();
+        height = box.height();
+        x = box.x();
+        y = box.top();
         int columns = width >= 240 ? 2 : 1;
         var tools = exitsTab ? EXITS : TOOLS;
-        int rows = Math.max(1, Math.min((tools.size() + columns - 1) / columns, (f_96544_ - 96) / ROW));
+        int rows = Math.max(1, (height - 68) / ROW);
         int perPage = rows * columns;
         int lastPage = (tools.size() - 1) / perPage;
         page = Math.min(page, lastPage);
-        height = 88 + rows * ROW;
-        x = (f_96543_ - width) / 2;
-        y = Math.max(3, (f_96544_ - height) / 2);
         int choiceWidth = (width - 16 - (columns - 1) * 4) / columns;
-        tab("Инструменты", x + 8, false);
-        tab("Выходы", x + 100, true);
+        tab(MenuFrame.label("lockdown.menu.tools").getString(), 0, false);
+        tab(MenuFrame.label("lockdown.menu.exits").getString(), 1, true);
         if (MapEditor.enabled()) {
-            var editor = new LobbyScreen.FlatButton(x + width - 84, y + 4, 76, "Редактор", true, MapEditorScreen::request);
-            m_142416_(editor);
+            var editor = m_142416_(MenuFrame.action(MenuFrame.label("lockdown.menu.editor"), false, MapEditorScreen::request));
+            MenuFrame.nav(box, editor, 2, 4);
         }
+        MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label("gui.back"), false, this::m_7379_)), 3, 4);
         for (int i = 0; i < perPage && page * perPage + i < tools.size(); i++) {
             var tool = tools.get(page * perPage + i);
             var button = new LobbyScreen.FlatButton(x + 8 + (i % columns) * (choiceWidth + 4),
-                    y + 46 + i / columns * ROW, choiceWidth, tool.label, tool == selected, () -> choose(tool));
+                    y + 23 + i / columns * ROW, choiceWidth, tool.label, tool == selected, () -> choose(tool));
             m_142416_(button);
+            button.fit = true;
             choices.add(new ToolButton(tool, button));
         }
         int footer = y + height - 23;
@@ -86,15 +89,16 @@ final class MapToolScreen extends Screen {
             arrow(x + 8, footer, "‹", page > 0, -1);
             arrow(x + 32, footer, "›", page < lastPage, 1);
         }
-        m_142416_(new LobbyScreen.FlatButton(x + width - 72, footer, 64, "Закрыть", false, this::m_7379_));
+
     }
 
-    private void tab(String label, int left, boolean exits) {
-        m_142416_(new LobbyScreen.FlatButton(left, y + 23, 88, label, exitsTab == exits, () -> {
+    private void tab(String label, int index, boolean exits) {
+        var control = m_142416_(MenuFrame.action(Component.m_237113_(label), exitsTab == exits, () -> {
             exitsTab = exits;
             page = 0;
             m_7856_();
         }));
+        MenuFrame.nav(MenuFrame.dock(this), control, index, 4);
     }
 
     private void arrow(int x, int y, String label, boolean enabled, int step) {
@@ -122,11 +126,7 @@ final class MapToolScreen extends Screen {
 
     @Override
     public void m_88315_(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        var palette = LobbyScreen.palette();
-        graphics.m_280509_(0, 0, f_96543_, f_96544_, 0x80000000);
-        graphics.m_280509_(x, y, x + width, y + height, palette.background);
-        graphics.m_280509_(x, y, x + width, y + 1, palette.accent);
-        graphics.m_280488_(f_96547_, m_96636_().getString(), x + 8, y + 8, LobbyScreen.LIGHT);
+        MenuFrame.frame(this, graphics, f_96547_, MenuFrame.label("lockdown.menu.building"));
         super.m_88315_(graphics, mouseX, mouseY, delta);
         var hovered = selected;
         for (var entry : choices) if (entry.button.m_93696_()) hovered = entry.tool;

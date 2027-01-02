@@ -14,40 +14,60 @@ public final class ScreenTheme {
     }
 
     private static Pane pane;
-    static void beginPane(int x, int y, float scale) { pane = new Pane(x, y, scale); }
-    static void endPane() { pane = null; }
+    private static final java.util.Deque<Pane> parents = new java.util.ArrayDeque<>();
+    static void beginPane(int x, int y, float scale) {
+        if (pane != null) {
+            parents.push(pane);
+            x = pane.left(x);
+            y = pane.top(y);
+            scale *= pane.scale();
+        }
+        pane = new Pane(x, y, scale);
+    }
+    static void endPane() { pane = parents.poll(); }
     public static Pane pane() { return pane; }
 
     static boolean menu(Screen screen) {
-        return screen instanceof VanillaSettingsScreen
+        return screen instanceof ConnectionErrorScreen || screen instanceof VanillaSettingsScreen || screen instanceof MapEditorScreen || screen instanceof MapToolScreen
+                || screen instanceof ProfileScreen || screen instanceof ProgressScreen || screen instanceof PuddleScreen
                 || screen != null && screen.getClass().getName().startsWith("net.minecraft.client.gui.screens.");
     }
 
-    public static boolean active() { return menu(Minecraft.m_91087_().f_91080_); }
+    public static boolean active() { return pane != null || menu(Minecraft.m_91087_().f_91080_); }
 
     public static boolean background(Screen screen, GuiGraphics g) {
         if (pane != null) return true;
         if (!menu(screen)) return false;
         int w = g.m_280182_(), h = g.m_280206_();
-        if (screen instanceof VanillaSettingsScreen || Minecraft.m_91087_().f_91073_ == null) {
+        if (screen instanceof net.minecraft.client.gui.screens.PauseScreen
+                || screen instanceof VanillaSettingsScreen && Minecraft.m_91087_().f_91073_ != null) {
+            g.m_280509_(0, 0, w, h, 0x66080a0c);
+        } else if (Minecraft.m_91087_().f_91073_ == null) {
             g.m_280509_(0, 0, w, h, LobbyScreen.palette().background | 0xff000000);
             LobbyBackground.render(g, w, h, LobbyScreen.palette().background);
-        } else g.m_280509_(0, 0, w, h, 0xb20b1013);
+        } else g.m_280509_(0, 0, w, h, 0xde0b1013);
         return true;
     }
 
     public static void panel(GuiGraphics g, int left, int top, int right, int bottom, boolean highlight) {
         var theme = LobbyScreen.palette();
-        g.m_280509_(left, top, right, bottom, highlight ? 0xf0171d20 : theme.panel);
-        g.m_280637_(left, top, right - left, bottom - top, highlight ? theme.accent : theme.border);
+        g.m_280509_(left, top, right, bottom, highlight ? 0xcd171d20 : (theme.panel & 0x00ffffff) | 0x73000000);
+        g.m_280637_(left, top, right - left, bottom - top, highlight ? theme.accent : (theme.border & 0x00ffffff) | 0x44000000);
+    }
+
+    public static void slot(GuiGraphics g, int x, int y, boolean hover) {
+        var theme = LobbyScreen.palette();
+        g.m_280509_(x, y, x + 16, y + 16, 0xff0f1317);
+        g.m_280637_(x - 1, y - 1, 18, 18, hover ? theme.accent : theme.border);
     }
 
     public static void widget(GuiGraphics g, AbstractWidget button, double slider) {
         var theme = LobbyScreen.palette();
-        boolean focused = button.m_93696_() || button.m_142518_();
+        boolean focused = button.m_198029_() || button instanceof net.minecraft.client.gui.components.TabButton tab
+                && tab.m_274319_();
         int x = button.m_252754_(), y = button.m_252907_(), w = button.m_5711_(), h = button.m_93694_();
-        int line = focused && button.f_93623_ ? theme.accent : theme.border;
-        g.m_280509_(x, y, x + w, y + h, focused ? 0xed1b2227 : theme.panel);
+        int line = focused && button.f_93623_ ? theme.accent : (theme.border & 0x00ffffff) | 0x44000000;
+        g.m_280509_(x, y, x + w, y + h, focused ? 0xbb1b2227 : (theme.panel & 0x00ffffff) | 0x65000000);
         g.m_280637_(x, y, w, h, line);
         if (slider >= 0) {
             g.m_280509_(x + 2, y + h - 4, x + w - 2, y + h - 2, 0xff303840);
@@ -62,29 +82,6 @@ public final class ScreenTheme {
         pose.m_85841_(textScale, textScale, 1);
         g.m_280614_(font, label, 0, 0, button.f_93623_ ? LobbyScreen.LIGHT : LobbyScreen.MUTED, false);
         pose.m_85849_();
-    }
-
-    static void compactPause(Screen screen) {
-        var buttons = screen.m_6702_().stream()
-                .filter(net.minecraft.client.gui.components.Button.class::isInstance)
-                .map(net.minecraft.client.gui.components.Button.class::cast).toList();
-        if (buttons.isEmpty()) return;
-        int width = Math.min(256, screen.f_96543_ - 16);
-        int left = (screen.f_96543_ - width) / 2;
-        int rows = (buttons.size() + 1) / 2;
-        int step = Math.min(22, (screen.f_96544_ - 34) / rows);
-        for (int i = 0; i < buttons.size(); i++) {
-            var button = buttons.get(i);
-            boolean full = i == buttons.size() - 1 && i % 2 == 0;
-            button.m_252865_(left + (i % 2) * (width / 2 + 2));
-            button.m_253211_(20 + i / 2 * step);
-            button.m_93674_(full ? width : width / 2 - 2);
-            button.m_257427_(step - 2);
-        }
-        for (var widget : screen.m_6702_()) {
-            if (widget instanceof net.minecraft.client.gui.components.StringWidget label)
-                label.m_253211_(5);
-        }
     }
 
     private ScreenTheme() {}

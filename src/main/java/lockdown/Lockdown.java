@@ -212,8 +212,12 @@ public final class Lockdown {
 
         void prune() {
             finishedReturns.values().removeIf(entry -> System.nanoTime() >= entry.until());
-            rooms.values().removeIf(round -> !round.room.exists() && round.phase == Phase.LOBBY
-                    && round.returnOnRespawn.isEmpty() && round.lobbyOnRespawn.isEmpty());
+            rooms.values().removeIf(round -> {
+                if (round.room.exists() || round.phase != Phase.LOBBY
+                        || !round.returnOnRespawn.isEmpty() || !round.lobbyOnRespawn.isEmpty()) return false;
+                if (round.onlineHost != null) round.onlineHost.close();
+                return true;
+            });
         }
 
         List<Round> all() {
@@ -714,8 +718,9 @@ public final class Lockdown {
                 current.onlineHost = null;
             } else {
                 if (server.m_6982_() || !server.m_7779_(player.m_36316_()) || !OnlineDirectory.configured()
-                        || !OnlineHost.listen(server) || visibility.equals("ranked") && !current.room.rules().standard()) {
-                    sendLobby(player, false, "Публикация недоступна для этого мира или режима.");
+                        || visibility.equals("ranked") && !current.room.rules().standard()
+                        || current.onlineHost == null && !OnlineHost.listen(server)) {
+                    sendLobby(player, false, "e4mc · Публикация недоступна для этого мира или режима.");
                     return;
                 }
                 if (current.onlineHost == null) current.onlineHost = new OnlineHost(roomId(player), visibility, true, player);
@@ -738,9 +743,10 @@ public final class Lockdown {
                 String[] options = request.message().split(":", 3);
                 boolean publish = options.length == 3 && Set.of("public", "invite", "ranked").contains(options[1]);
                 if (publish && (player.m_20194_().m_6982_() || !player.m_20194_().m_7779_(player.m_36316_())
-                        || !OnlineDirectory.configured() || !OnlineHost.listen(player.m_20194_())
-                        || options[1].equals("ranked") && !Set.of("standard", "plus", "infection").contains(options[0]))) {
-                    sendLobby(player, false, "Для сетевого лобби откройте локальный мир и настройте общий сервис.");
+                        || !OnlineDirectory.configured()
+                        || options[1].equals("ranked") && !Set.of("standard", "plus", "infection").contains(options[0])
+                        || !OnlineHost.listen(player.m_20194_()))) {
+                    sendLobby(player, false, "e4mc · Не удалось открыть туннель. Проверьте настройки e4mc.");
                     return;
                 }
                 current = new Round(new LobbyRoom(games.common.room));

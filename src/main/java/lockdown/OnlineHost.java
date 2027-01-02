@@ -1,11 +1,5 @@
 package lockdown;
 
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketAddress;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,10 +8,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class OnlineHost {
-    private static final Map<Integer, Admission> ADMISSIONS = new ConcurrentHashMap<>();
-    private static final Map<MinecraftServer, Integer> PORTS = new ConcurrentHashMap<>();
-    private record Admission(MinecraftServer server, int room, String name, Socket local) {}
+    private static final Map<MinecraftServer, OnlineHost> ACTIVE = new ConcurrentHashMap<>();
+    private volatile Map<String, String> admitted = Map.of();
+    private String lastError = "", publishedAddress = "";
     private record Result(String id, boolean hunter, boolean won) {}
+    private final MinecraftServer server;
     private final int room;
     private String visibility;
     private final String owner;
@@ -34,6 +29,8 @@ public final class OnlineHost {
     private RankedLaunch started;
 
     OnlineHost(int room, String visibility, boolean watchable, ServerPlayer player) {
+        server = player.m_20194_();
+        ACTIVE.put(server, this);
         this.room = room;
         this.visibility = visibility;
         this.watchable = watchable;
@@ -43,24 +40,21 @@ public final class OnlineHost {
 
     static String name(ServerPlayer player) { return player.m_36316_().getName().toLowerCase(Locale.ROOT); }
 
-    static int port(MinecraftServer server) { return PORTS.getOrDefault(server, 0); }
-
     static boolean listen(MinecraftServer server) {
-        if (port(server) > 0) return true;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            try {
-                var address = InetAddress.getByName("127.0.0.1");
-                int port;
-                try (var socket = new ServerSocket(0, 1, address)) { port = socket.getLocalPort(); }
-                server.m_129919_().m_9711_(address, port);
-                PORTS.put(server, port);
-                return true;
-            } catch (IOException ignored) {}
-        }
-        return false;
+        return !ACTIVE.containsKey(server) && OnlineTunnel.start(server);
     }
 
-    static void stop(MinecraftServer server) { PORTS.remove(server); }
+    static void stop(MinecraftServer server) {
+        ACTIVE.remove(server);
+        OnlineTunnel.stop(server);
+    }
+
+    public static boolean validProfile(MinecraftServer server, com.mojang.authlib.GameProfile profile) {
+        var host = ACTIVE.get(server);
+        if (host == null || host.ownerId.equals(profile.getId())) return true;
+        String uuid = host.admitted.get(profile.getName().toLowerCase(Locale.ROOT));
+        return uuid != null && uuid.equalsIgnoreCase(String.valueOf(profile.getId()));
+    }
 
     boolean watchable() { return watchable; }
 
@@ -68,6 +62,7 @@ public final class OnlineHost {
     String inviteCode() { return visibility.equals("invite") ? code : ""; }
     void visibility(String value) {
         visibility = value;
+        code = "";
         nextPoll = 0;
     }
 
@@ -77,18 +72,30 @@ public final class OnlineHost {
         if (closed) return;
         if (!round.room.host(ownerId)) {
             close(server);
+            round.onlineHost = null;
             return;
         }
         for (var player : Lockdown.online(server)) {
             if (!WorldStats.get(server).ready(player.m_20148_()) || Lockdown.roomId(player) >= 0) continue;
-            var admission = admission(player.f_8906_.m_264262_());
-            if (admission != null && admission.server == server && admission.room == room) {
+            if (!ownerId.equals(player.m_20148_()) && canJoin(player)) {
                 Lockdown.lobbyRequest(player, new LobbyProtocol.Request(LobbyProtocol.Action.JOIN, room, ""));
             }
         }
         if (polling || System.nanoTime() < nextPoll) return;
+        String address = OnlineTunnel.address(server);
+        if (address == null) {
+            if (OnlineTunnel.failed()) {
+                error(server, "e4mc · Туннель недоступен. Повторите публикацию.");
+                close(server);
+                round.onlineHost = null;
+                round.room.sync(server, false);
+            }
+            return;
+        }
+        if (!publishedAddress.isEmpty() && !publishedAddress.equals(address)) code = "";
+        publishedAddress = address;
         polling = true;
-        nextPoll = System.nanoTime() + 1_000_000_000L;
+        nextPoll = System.nanoTime() + 5_000_000_000L;
         String status = switch (round.phase) {
             case LOBBY -> "LOBBY";
             case COUNTDOWN -> "COUNTDOWN";
@@ -96,26 +103,33 @@ public final class OnlineHost {
             case WRAP_UP -> "WRAP_UP";
         };
         var rules = round.phase == Lockdown.Phase.LOBBY ? round.room.rules() : round.rules;
-        OnlineDirectory.request(Map.ofEntries(Map.entry("op", "host"), Map.entry("local", room),
+        OnlineDirectory.request(Map.ofEntries(Map.entry("op", "host"), Map.entry("address", address), Map.entry("local", room),
                 Map.entry("public", !visibility.equals("invite")), Map.entry("ranked", visibility.equals("ranked")),
                 Map.entry("status", status), Map.entry("watchable", watchable && status.equals("RUNNING")),
                 Map.entry("mode", rules.mode().name()), Map.entry("version", DirectoryHttp.VERSION),
                 Map.entry("map", mapId(server)), Map.entry("storage", WorldStats.get(server).mode().name()),
                 Map.entry("compat", OnlineDirectory.COMPAT), Map.entry("capacity", rules.seats()),
-                Map.entry("members", round.room.participantNames()))).whenComplete((response, failure) ->
+                Map.entry("admitted", admitted.keySet()), Map.entry("members", round.room.participantNames()))).whenComplete((response, failure) ->
             server.execute(() -> {
                 polling = false;
                 if (closed) {
-                    if (failure == null) OnlineDirectory.request(Map.of("op", "close", "room", key()));
+                    if (failure == null) OnlineDirectory.request(Map.of("op", "close", "room", key(), "address", address));
                     return;
                 }
                 if (failure != null) {
-                    if (code.isEmpty()) notice(server, "Общий сервис недоступен. Проверьте токен и подключение.");
+                    error(server, "Lockdown · Сервис недоступен. Повторное подключение…");
                     nextPoll = System.nanoTime() + 4_000_000_000L;
                     return;
                 }
-                if (!Objects.equals(code, response.code())) {
+                if (!lastError.isEmpty() || !Objects.equals(code, response.code())) {
+                    lastError = "";
                     code = response.code();
+                    if (visibility.equals("ranked") && response.verified() && round.phase == Lockdown.Phase.LOBBY) {
+                        net.minecraft.client.Minecraft client = net.minecraft.client.Minecraft.m_91087_();
+                        client.execute(() -> {
+                            if (client.f_91080_ instanceof LobbyScreen screen) screen.startRankedSearch(rules.mode());
+                        });
+                    }
                     notice(server, visibility.equals("invite") ? "Код приглашения · " + code
                             : visibility.equals("ranked") && !response.verified() ? "Общий сервис не подтвердил хоста"
                             : "Лобби опубликовано");
@@ -124,8 +138,14 @@ public final class OnlineHost {
                 blocked = response.blocked();
                 disabledClasses = response.disabledClasses() == null ? Set.of() : Set.of(response.disabledClasses());
                 roster = response.roster() == null ? Set.of() : Set.of(response.roster());
-                if (response.incoming() != null)
-                    for (var ticket : response.incoming()) OnlineRelay.IO.execute(() -> accept(server, ticket));
+                var grants = new HashMap<String, String>();
+                if (response.incoming() != null) {
+                    for (var ticket : response.incoming()) {
+                        if (ticket.uuid() != null) grants.put(ticket.player(), ticket.uuid());
+                    }
+                }
+                if (!grants.equals(admitted)) nextPoll = 0;
+                admitted = Map.copyOf(grants);
             }));
     }
 
@@ -140,46 +160,19 @@ public final class OnlineHost {
             Lockdown.sendLobby(player, false, text);
     }
 
-    private void accept(MinecraftServer server, OnlineDirectory.Ticket ticket) {
-        Socket local = null;
-        OnlineRelay remote = null;
-        int port = -1;
-        try {
-            remote = OnlineRelay.connect(ticket);
-            if (closed) throw new IllegalStateException("Room closed");
-            local = new Socket();
-            local.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
-            port = local.getLocalPort();
-            ADMISSIONS.put(port, new Admission(server, room, ticket.player(), local));
-            local.connect(new InetSocketAddress("127.0.0.1", port(server)), 3000);
-            final int localPort = port;
-            OnlineRelay.bridge(local, remote, () -> ADMISSIONS.remove(localPort));
-        } catch (Exception error) {
-            ADMISSIONS.remove(port);
-            OnlineRelay.close(local);
-            OnlineRelay.close(remote);
-        }
-    }
-
-    private static Admission admission(SocketAddress address) {
-        if (!(address instanceof InetSocketAddress ip) || ip.getAddress() == null || !ip.getAddress().isLoopbackAddress()) return null;
-        return ADMISSIONS.get(ip.getPort());
-    }
-
-    public static boolean validProfile(SocketAddress address, String name) {
-        var admission = admission(address);
-        return admission == null || admission.name.equalsIgnoreCase(name);
+    private void error(MinecraftServer server, String message) {
+        if (lastError.equals(message)) return;
+        lastError = message;
+        notice(server, message);
     }
 
     boolean canJoin(ServerPlayer player) {
-        if (player.m_20148_().equals(ownerId)) return true;
-        var admission = admission(player.f_8906_.m_264262_());
-        return admission != null && admission.server == player.m_20194_() && admission.room == room
-                && admission.name.equalsIgnoreCase(name(player));
+        if (ownerId.equals(player.m_20148_())) return true;
+        return admitted.getOrDefault(name(player), "").equalsIgnoreCase(player.m_20148_().toString());
     }
 
     boolean canStart(Collection<ServerPlayer> players) {
-        if (blocked) return false;
+        if (blocked || code.isEmpty() || !lastError.isEmpty()) return false;
         if (!visibility.equals("ranked")) return true;
         var names = new HashSet<String>();
         return match != null && players.stream().allMatch(player -> canJoin(player) && names.add(name(player)))
@@ -217,18 +210,16 @@ public final class OnlineHost {
 
     private String key() { return owner + "." + room; }
 
+    void close() { close(server); }
+
     void close(MinecraftServer server) {
         if (closed) return;
         closed = true;
         for (var player : Lockdown.online(server)) {
-            var admission = admission(player.f_8906_.m_264262_());
-            if (admission != null && admission.server == server && admission.room == room)
+            if (!ownerId.equals(player.m_20148_()) && canJoin(player))
                 player.f_8906_.m_9942_(Component.m_237113_("Хост закрыл мир или лобби."));
         }
-        OnlineDirectory.request(Map.of("op", "close", "room", key()));
-        CompletableFuture.delayedExecutor(500, java.util.concurrent.TimeUnit.MILLISECONDS).execute(() ->
-            ADMISSIONS.forEach((port, admission) -> {
-                if (admission.server == server && admission.room == room) OnlineRelay.close(admission.local);
-            }));
+        OnlineDirectory.request(Map.of("op", "close", "room", key(), "address", publishedAddress));
+        stop(server);
     }
 }

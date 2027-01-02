@@ -10,15 +10,15 @@ async function verifyMinecraft(name, challenge) {
     const url = new URL('https://sessionserver.mojang.com/session/minecraft/hasJoined');
     url.searchParams.set('username', name);
     url.searchParams.set('serverId', challenge);
-    const response = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'error' });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(url, { signal: controller.signal, redirect: 'manual' }).finally(() => clearTimeout(timeout));
     if (response.status === 204 || response.status === 404) return null;
     if (!response.ok) throw new Error('Minecraft session service unavailable');
     return await response.json();
 }
 
-export function minecraftLogin(store, { enabled, configured, failure, verify = verifyMinecraft }) {
-    const challenges = new Map();
-    const names = new Map();
+export function minecraftLogin(store, { enabled, configured, failure, verify = verifyMinecraft, challenges = new Map(), names = new Map() }) {
     let inFlight = 0;
 
     function start(body, now) {

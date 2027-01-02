@@ -16,27 +16,30 @@ final class ProgressScreen extends Screen {
 
     @Override
     protected void m_7856_() {
-        int width = Math.min(280, f_96543_ - 16);
-        int left = (f_96543_ - width) / 2;
-        int y = f_96544_ / 2 - 64;
+        var box = MenuFrame.dock(this);
+        int width = box.menuWidth() - 10;
+        int left = box.left() + 5;
+        int y = box.top() + 5;
         for (var mode : new WorldStats.Mode[]{WorldStats.Mode.WORLD, WorldStats.Mode.PLAYER, WorldStats.Mode.MOD}) {
             var button = new LobbyScreen.FlatButton(left, y, width, mode.label, mode == PlayerProgress.mode, () -> {
                 HealthSync.request(LobbyProtocol.Action.SAVE_MODE, mode.ordinal(), "");
                 if (!first) m_7379_();
             });
+            button.fit = true;
             m_142416_(button);
-            y += 44;
+            y += box.step(4);
         }
+        if (!first) MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label("gui.back"), false, this::m_7379_)), 3, 4);
     }
 
     @Override
     public void m_88315_(GuiGraphics g, int x, int y, float partial) {
-        LobbyBackground.render(g, f_96543_, f_96544_, LobbyScreen.palette().background);
-        int cx = f_96543_ / 2, top = f_96544_ / 2 - 64;
-        g.m_280137_(f_96547_, "Где хранить прогресс игроков?", cx, top - 28, LobbyScreen.LIGHT);
-        g.m_280137_(f_96547_, "Отдельный профиль для этого мира", cx, top + 22, LobbyScreen.MUTED);
-        g.m_280137_(f_96547_, "Переносится вместе с файлом игрока", cx, top + 66, LobbyScreen.MUTED);
-        g.m_280137_(f_96547_, "Общий профиль сервиса Changed: Lockdown", cx, top + 110, LobbyScreen.MUTED);
+        var box = MenuFrame.dock(this);
+        MenuFrame.frame(this, g, f_96547_, m_96636_());
+        String[] descriptions = {"Отдельный профиль для этого мира", "Переносится вместе с файлом игрока",
+                "Общий профиль сервиса Changed: Lockdown"};
+        for (int i = 0; i < descriptions.length; i++)
+            ProfileCard.fit(g, f_96547_, descriptions[i], box.x() + 8, box.top() + 24 + i * 18, box.width() - 16, LobbyScreen.MUTED);
         super.m_88315_(g, x, y, partial);
     }
 

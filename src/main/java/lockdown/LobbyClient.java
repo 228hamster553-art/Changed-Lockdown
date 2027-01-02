@@ -112,6 +112,7 @@ public final class LobbyClient {
 
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        HostWorld.clear();
         MatchReturn.disconnected();
         opened = HealthSync.openLobby;
         LobbyTransition.reset();
@@ -145,8 +146,10 @@ public final class LobbyClient {
         if (!onlineLoginEnabled) {
             onlineLoginEnabled = true;
             OnlineDirectory.enableLogin(new OnlineLogin(client));
+            SharedShop.refresh();
         }
         if (client.f_91074_ == null) {
+            if (!(client.f_91080_ instanceof LobbyScreen) && !ScreenTheme.menu(client.f_91080_)) LobbyBackground.stop();
             ModUpdates.reconnect(client);
             LobbyMusic.tick(client, client.f_91080_ instanceof LobbyScreen
                     || client.f_91080_ instanceof net.minecraft.client.gui.screens.ConnectScreen);
@@ -156,7 +159,7 @@ public final class LobbyClient {
         if (HealthSync.clientStamina().maximum() > 0 && !RunClient.held() && client.f_91074_.m_20142_())
             client.f_91074_.m_6858_(false);
         FacilityDisplay.tick(client);
-        if (PlayerProgress.owner && PlayerProgress.mode == WorldStats.Mode.UNSET
+        if (!HostWorld.prepare(client) && PlayerProgress.owner && PlayerProgress.mode == WorldStats.Mode.UNSET
                 && !(client.f_91080_ instanceof ProgressScreen)) {
             client.m_91152_(new ProgressScreen(client.f_91080_));
         }
@@ -210,7 +213,7 @@ public final class LobbyClient {
         }
         boolean menu = client.f_91080_ instanceof LobbyScreen
                 && (state.phase() == Lockdown.Phase.LOBBY || state.phase() == Lockdown.Phase.COUNTDOWN);
-        boolean themedMenu = client.f_91080_ instanceof VanillaSettingsScreen
+        boolean themedMenu = client.f_91080_ instanceof VanillaSettingsScreen || client.f_91080_ instanceof PauseScreen
                 || client.f_91073_ == null && ScreenTheme.menu(client.f_91080_);
         if (!menu && !themedMenu) LobbyBackground.stop();
         LobbyMusic.tick(client, menu);
@@ -219,6 +222,7 @@ public final class LobbyClient {
     @SubscribeEvent
     public static void openVoiceMenu(ScreenEvent.Opening event) {
         if (VanillaSettingsScreen.navigate(event)) return;
+        if (event.getCurrentScreen() instanceof LobbyScreen lobby && lobby.embed(event)) return;
         var screen = event.getNewScreen();
         if (screen instanceof net.minecraft.client.gui.screens.TitleScreen title) {
             event.setNewScreen(new LobbyScreen(title));
@@ -229,9 +233,14 @@ public final class LobbyClient {
             return;
         }
         if (screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen disconnect) {
-            var menu = new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
-            menu.notify(((lockdown.mixin.DisconnectAccessor) disconnect).lockdown$reason().getString());
-            event.setNewScreen(menu);
+            var data = (lockdown.mixin.DisconnectAccessor)disconnect;
+            var parent = data.lockdown$parent();
+            if (!(parent instanceof LobbyScreen || parent instanceof net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen))
+                parent = new LobbyScreen(new net.minecraft.client.gui.screens.TitleScreen());
+            if (parent instanceof LobbyScreen lobby) {
+                lobby.connectionFailure(data.lockdown$reason());
+                event.setNewScreen(lobby);
+            } else event.setNewScreen(new ConnectionErrorScreen(parent, disconnect.m_96636_(), data.lockdown$reason()));
             return;
         }
         if (Minecraft.m_91087_().f_91074_ == null) return;
@@ -243,17 +252,30 @@ public final class LobbyClient {
     }
 
     @SubscribeEvent
-    public static void addEditorExit(ScreenEvent.Init.Post event) {
-        if (!(event.getScreen() instanceof PauseScreen screen)) return;
-        if (screen.f_96544_ < 260) ScreenTheme.compactPause(screen);
-        if (!HealthSync.lobby.editing()) return;
-        int width = 148;
-        event.addListener(Button.m_253074_(Component.m_237113_("Вернуться в лобби"),
-                button -> {
-                    Minecraft.m_91087_().m_91152_(null);
-                    HealthSync.request(LobbyProtocol.Action.EDIT, 1, "");
-                })
-                .m_252987_(screen.f_96543_ - width - 8, screen.f_96544_ - 28, width, 20).m_253136_());
+    public static void arrangeInventory(ScreenEvent.Init.Post event) {
+        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen inventory)) return;
+        for (var child : java.util.List.copyOf(inventory.m_6702_())) {
+            if (!(child instanceof net.minecraft.client.gui.components.Button button)
+                    || !button.m_6035_().getString().isBlank() || button.m_252754_() >= inventory.f_96543_ / 2 - 88) continue;
+            event.removeListener(button);
+            var menu = MenuFrame.action(MenuFrame.label("lockdown.menu.changed"), false, button::m_5691_);
+            MenuFrame.place(menu, Math.max(4, inventory.f_96543_ / 2 - 88), Math.max(3, inventory.f_96544_ / 2 - 105), 84, 17);
+            event.addListener(menu);
+        }
+    }
+
+    @SubscribeEvent
+    public static void hideMenuHud(net.minecraftforge.client.event.RenderGuiEvent.Pre event) {
+        var screen = Minecraft.m_91087_().f_91080_;
+        if (screen instanceof LobbyScreen || ScreenTheme.menu(screen)
+                && !(screen instanceof net.minecraft.client.gui.screens.ChatScreen)) event.setCanceled(true);
+    }
+
+    public static boolean building() { return HealthSync.lobby.editing(); }
+
+    public static void leaveEditor() {
+        Minecraft.m_91087_().m_91152_(null);
+        HealthSync.request(LobbyProtocol.Action.EDIT, 1, "");
     }
 
     private static final KeyMapping[] DIRECT_ABILITIES = {ability(0), ability(1), ability(2), HUNTER_GRAB, HUNTER_STRIKE, HUNTER_SCENT, CRAWL, HUNTER_SOFTEN};

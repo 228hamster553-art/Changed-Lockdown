@@ -1,6 +1,4 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-
-const music = JSON.parse(readFileSync(new URL('./music.json', import.meta.url), 'utf8'));
+import music from './music.json' with { type: 'json' };
 const prices = new Map(music.map(track => ['music:' + track.id, track.price]));
 const extras = {
     frame_steel: 100, frame_signal: 225, emblem_iris: 150, emblem_wave: 250,
@@ -56,16 +54,13 @@ for (const [id, price, event, goal] of [
 }
 for (const id of ['seal_evac', 'seal_shift']) prices.set('extra:' + id, 0);
 
-export function shop(file, failure) {
-    let store = { profiles: {}, receipts: {} };
-    try { store = JSON.parse(readFileSync(file, 'utf8')); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+export function shop(initial, failure, persist) {
+    let store = initial ?? { profiles: {}, receipts: {} };
     for (const key of ['catalog', 'verified', 'disabled', 'gifts', 'events', 'news', 'voided', 'audit', 'rounds', 'profileSessions', 'minecraftAccounts', 'minecraftSessions'])
         store[key] ??= {};
 
     function save(next) {
-        writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
-        renameSync(file + '.tmp', file);
+        persist(next);
         store = next;
     }
 

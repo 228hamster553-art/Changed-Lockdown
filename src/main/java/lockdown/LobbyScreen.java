@@ -41,6 +41,11 @@ public final class LobbyScreen extends Screen {
     private int releasesX, releasesWidth, releasesHeight;
     private final ServerBrowser servers = new ServerBrowser(this);
     private final OnlineScreen online = new OnlineScreen(this);
+    private final LobbyPane pane = new LobbyPane(this);
+
+    boolean embed(net.minecraftforge.client.event.ScreenEvent.Opening event) { return pane.route(event); }
+    public boolean embedded(Screen view) { return pane.contains(view); }
+    void returned() { online.returned(); }
     private int historyPage, playlistPage;
     private float scale = 1;
     private static float renderScale = 1;
@@ -124,6 +129,8 @@ public final class LobbyScreen extends Screen {
     private int menuWidth;
     private int navigationY;
     private int left;
+    private int settingsLeft;
+    private Page onlineReturn = Page.PLAY;
     private int right;
     private int content;
     private int bottom;
@@ -189,7 +196,7 @@ public final class LobbyScreen extends Screen {
 
     @Override
     protected void m_7856_() {
-        online.resetConnection();
+        if (standalone()) HostWorld.clear();
         int screenWidth = f_96543_, screenHeight = f_96544_;
         scale = Math.min(1, Math.min(screenWidth / 480f, screenHeight / 330f));
         if (scale < 1) {
@@ -227,14 +234,14 @@ public final class LobbyScreen extends Screen {
             ReleaseNotes.markSeen();
         }
         if (page == Page.ONLINE) online.tick();
+        pane.tick();
+        HostWorld.tick(this);
         if (standalone() || storePage() || page == Page.PROFILE || page == Page.REWARDS || page == Page.NEWS) SharedShop.refresh();
         if (!standalone() && pendingWorldAction != null && f_96541_.m_91092_() != null
                 && PlayerProgress.mode != WorldStats.Mode.UNSET && !state.joined() && state.phase() == Lockdown.Phase.LOBBY) {
             String action = pendingWorldAction;
             pendingWorldAction = null;
-            if (action.equals("create")) {
-                createDefault();
-            } else if (action.equals("practice")) extras(LobbyExtras.Section.DOSSIER);
+            if (action.equals("practice")) extras(LobbyExtras.Section.DOSSIER);
             else if (action.equals("edit") && state.canEdit()) send(Action.EDIT, 0);
         }
         State incoming = currentState();
@@ -340,6 +347,8 @@ public final class LobbyScreen extends Screen {
 
     private void navigate(Page target) {
         if (page == Page.ONLINE && target != page) online.leave();
+        pane.clear();
+        if (target == Page.LOCAL) pendingWorldAction = null;
         if (target == Page.PLAY) pendingWorldAction = null;
         if (page == Page.EXTRAS && extrasSection == LobbyExtras.Section.MUSIC) LobbyMusic.endPreview();
         if (page != target) changePage(false);
@@ -360,6 +369,7 @@ public final class LobbyScreen extends Screen {
         rebinding = null;
         build();
         if (target == Page.PUBLIC || target == Page.SAVED) servers.refresh();
+        if (target == Page.LOCAL) openWorld(null);
     }
 
     private void build() {
@@ -380,7 +390,7 @@ public final class LobbyScreen extends Screen {
         m_169413_();
         m_7522_(null);
         menuX = f_96543_ >= 400 ? 22 : 12;
-        menuWidth = Math.min(104, Math.max(75, f_96543_ / 4));
+        menuWidth = Math.min(f_96543_ / 3, Math.max(110, f_96547_.m_92895_("Администрирование") + 16));
         left = menuX + menuWidth + 16;
         chatDocked = canChat() && f_96543_ >= 650;
         if (chatDocked) chatExpanded = false;
@@ -416,8 +426,11 @@ public final class LobbyScreen extends Screen {
         int minimum = f_96544_ < 245 ? 39 : f_96544_ < 310 ? 54 : 61;
         content = Math.max(minimum, bottom - contentHeight);
         if (page == Page.PUBLIC || page == Page.SAVED) content = Math.max(57, content);
+        if (pane.active()) content = Math.max(minimum, bottom - 245);
+        settingsLeft = page == Page.SETTINGS ? left + Math.min(98, (right - left) / 4) + GAP : left;
 
         if (state.phase() == Lockdown.Phase.COUNTDOWN) {
+            pane.clear();
             if (state.ready().contains(ownName())) {
                 String cancel = "Esc · Снять готовность";
                 int width = f_96547_.m_92895_(cancel) + 20;
@@ -430,15 +443,15 @@ public final class LobbyScreen extends Screen {
         }
 
         buildNavigation();
-        var exit = new FlatButton(menuX, bottom + 7, menuWidth, 20, standalone() ? "Выйти из игры" : "Выйти из мира", false,
+        var exit = new FlatButton(menuX, bottom + 7, menuWidth, ROW, MenuFrame.label(standalone() ? "menu.quit" : "menu.disconnect").getString(), false,
                 standalone() ? f_96541_::m_91395_ : this::disconnect);
         exit.owner = this;
         m_142416_(exit);
         if (!chatExpanded) buildReleases();
         if (page == Page.GAME && state.phase() == Lockdown.Phase.LOBBY && !state.practice() && !state.joined()
                 || page == Page.PUBLIC || page == Page.SAVED) buildServerTabs();
-        if (state.joined() && state.phase() == Lockdown.Phase.LOBBY && !state.inviteCode().isEmpty() && !chatExpanded) {
-            button(second(), bottom + 7, half(), state.inviteCode() + " · Скопировать", true, false, () -> {
+        if (page == Page.GAME && state.joined() && state.phase() == Lockdown.Phase.LOBBY && !state.inviteCode().isEmpty() && !chatExpanded) {
+            button(second(), content + 112, half(), state.inviteCode() + " · Скопировать", true, false, () -> {
                 f_96541_.f_91068_.m_90911_(state.inviteCode());
                 notify("Код скопирован");
             });
@@ -446,11 +459,14 @@ public final class LobbyScreen extends Screen {
         if (canChat()) buildChat(focused);
         if (chatExpanded) return;
         if (!standalone() && state.phase() == Lockdown.Phase.LOBBY) buildWeekly();
+        if (pane.active()) {
+            pane.layout(left, content, right, bottom);
+            return;
+        }
         switch (page) {
             case PLAY -> {
                 buildPlay();
-                if (!SharedShop.news().isEmpty()) button(second(), content - 2, half(), "Объявления", true, false,
-                        () -> navigate(Page.NEWS));
+
             }
             case LOCAL -> buildLocal();
             case HISTORY -> buildHistory();
@@ -495,11 +511,11 @@ public final class LobbyScreen extends Screen {
         }
         entries.add(new Navigation("Настройки", page == Page.SETTINGS, () -> navigate(Page.SETTINGS)));
 
-        int step = f_96544_ < 260 ? 15 : f_96544_ < 360 ? 18 : 23;
+        int step = ROW + 2;
         navigationY = bottom - entries.size() * step + GAP;
         for (int i = 0; i < entries.size(); i++) {
             var entry = entries.get(i);
-            var button = new FlatButton(menuX, navigationY + i * step, menuWidth, step - 2,
+            var button = new FlatButton(menuX, navigationY + i * step, menuWidth, ROW - 1,
                     entry.label(), entry.selected(), entry.action());
             button.owner = this;
             button.fit = true;
@@ -576,7 +592,7 @@ public final class LobbyScreen extends Screen {
     }
 
     private int half() {
-        return (right - left - 12) / 2;
+        return (right - settingsLeft - 12) / 2;
     }
 
     private int second() {
@@ -618,17 +634,25 @@ public final class LobbyScreen extends Screen {
     void backToPlay() { navigate(standalone() ? Page.PLAY : Page.GAME); }
 
     private void openOnline(boolean rating) {
+        if (page != Page.ONLINE) onlineReturn = page;
         online.open(rating, false);
         navigate(Page.ONLINE);
     }
 
+    boolean openedFromProfile() { return onlineReturn == Page.PROFILE; }
+
+    void backFromOnline() { navigate(onlineReturn); }
+
     private void buildPlay() {
         int y = content + 18;
         button(left, y, half(), "Найти матч", true, true, () -> openOnline(false));
-        button(left, y + ROW, half(), "Создать лобби", true, false, () -> openWorld("create"));
+        button(left, y + ROW, half(), "Создать лобби", true, false, () -> {
+            onlineReturn = Page.PLAY;
+            online.create();
+            navigate(Page.ONLINE);
+        });
         button(left, y + 2 * ROW, half(), "Войти по коду", true, false, this::openInvite);
-        button(second(), y, half(), "Публичные серверы", true, false, () -> navigate(Page.PUBLIC));
-        button(second(), y + ROW, half(), "Мои серверы", true, false, () -> navigate(Page.SAVED));
+
         if (MatchReturn.available()) {
             button(left, y + 3 * ROW, half(), MatchReturn.button(), true, false, () -> {
                 openOnline(false);
@@ -638,15 +662,40 @@ public final class LobbyScreen extends Screen {
     }
 
     private void openInvite() {
+        if (page != Page.ONLINE) onlineReturn = page;
         online.open(false, true);
         navigate(Page.ONLINE);
     }
 
     private void createDefault() {
         var mode = RoundRules.Mode.STANDARD;
-        String suffix = f_96541_.m_91092_() != null && OnlineDirectory.readyToPublish() ? ":invite:1" : "";
-        HealthSync.request(Action.CREATE, mode.rules().minutes(), "standard" + suffix);
+        HealthSync.request(Action.CREATE, mode.rules().minutes(), "standard");
     }
+
+    void host(RoundRules.Mode mode, String visibility) {
+        HostWorld.open(this, mode, visibility);
+    }
+
+    void startRankedSearch(RoundRules.Mode mode) {
+        openOnline(false);
+        online.selectMode(mode);
+        online.search(true);
+    }
+
+    void openLocal() {
+        if (standalone()) navigate(Page.LOCAL);
+        else backToPlay();
+    }
+
+    void connectionFailure(net.minecraft.network.chat.Component reason) {
+        if (page != Page.ONLINE) {
+            page = Page.ONLINE;
+            onlineReturn = standalone() ? Page.PLAY : Page.GAME;
+        }
+        online.failedConnection(reason.getString());
+    }
+
+    public void worldAction(String action) { pendingWorldAction = action; }
 
     private void openWorld(String action) {
         pendingWorldAction = action;
@@ -655,13 +704,17 @@ public final class LobbyScreen extends Screen {
 
     private void buildLocal() {
         int y = content + 18;
-        button(left, y, half(), "Открыть мир", true, true, () -> openWorld(null));
+        button(left, y, half(), "Мои миры", true, true, () -> openWorld(null));
         button(second(), y, half(), "Создать мир", true, false, () -> {
             pendingWorldAction = null;
             net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.m_232896_(f_96541_, this);
         });
         button(left, y + ROW, half(), "Тренировка", true, false, () -> openWorld("practice"));
         button(second(), y + ROW, half(), "Строительство", true, false, () -> openWorld("edit"));
+        button(left, y + 2 * ROW, half(), MenuFrame.label("lockdown.menu.servers").getString(), true, false,
+                () -> navigate(Page.SAVED));
+        button(second(), y + 2 * ROW, half(), MenuFrame.label("multiplayer.title").getString(), true, false,
+                () -> f_96541_.m_91152_(new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(this)));
     }
 
     private void buildHistory() {
@@ -680,7 +733,7 @@ public final class LobbyScreen extends Screen {
             return;
         }
         if (state.phase() == Lockdown.Phase.LOBBY) {
-            int profileY = content < 96 ? content + 1 : content - 52;
+            int profileY = content - 52;
             var profile = new FlatButton(left, profileY, half(), content < 96 ? 18 : 25, "Профиль", false, () -> navigate(Page.PROFILE));
             profile.owner = this;
             profile.profile = true;
@@ -694,12 +747,12 @@ public final class LobbyScreen extends Screen {
                 config.fit = true;
             }
         }
-        if (state.canEdit()) {
-            button(second(), bottom - ROW, half(), "Строительство", true, false, () -> send(Action.EDIT, 0));
+        if (state.canEdit() && !state.joined()) {
+            button(left, content + 64, half(), "Строительство", true, false, () -> send(Action.EDIT, 0));
         }
         var integrated = f_96541_.m_91092_();
         if (state.phase() == Lockdown.Phase.LOBBY && integrated != null && !integrated.m_6992_()) {
-            button(second(), bottom - 2 * ROW, half(), "Открыть по LAN", true, false, this::publishLan);
+            if (!state.joined()) button(left, content + 85, half(), "Открыть по LAN", true, false, this::publishLan);
         }
         if (state.phase() != Lockdown.Phase.LOBBY) {
             if (state.canWatch()) {
@@ -767,7 +820,12 @@ public final class LobbyScreen extends Screen {
             leaveY += 19;
         }
         button(left, leaveY, half(), "Выйти из лобби", true, false, () -> send(Action.LEAVE, 0));
-        button(second(), Math.min(content + 107, bottom - 3 * ROW), half(), "Интерактивное лобби", true, false, () -> send(Action.INTERACTIVE_LOBBY, 0));
+        button(left, content + 112, half(), "Интерактивное лобби", true, false, () -> send(Action.INTERACTIVE_LOBBY, 0));
+        if (state.host() && state.visibility().isEmpty() && f_96541_.m_91092_() != null
+                && "Lockdown-Online".equals(f_96541_.m_91092_().m_129910_().m_5462_())) {
+            button(second(), content + 112, half(), "Повторить публикацию", true, false,
+                    () -> send(Action.VISIBILITY, 0, HostWorld.lastAccess()));
+        }
     }
 
     private void buildProfile() {
@@ -1274,7 +1332,7 @@ public final class LobbyScreen extends Screen {
         var state = de.maxhenkel.voicechat.voice.client.ClientManager.getPlayerStateManager();
         if (config == null || state == null) return;
         boolean setup = de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.isOnboarding();
-        button(left, y, half(), setup ? "Включить голосовой чат" : state.isDisabled() ? "Чат выключен" : "Чат включён",
+        button(settingsLeft, y, half(), setup ? "Включить голосовой чат" : state.isDisabled() ? "Чат выключен" : "Чат включён",
                 true, !setup && !state.isDisabled(), () -> {
                     if (setup) {
                         de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.finishOnboarding();
@@ -1291,7 +1349,7 @@ public final class LobbyScreen extends Screen {
                 });
         var mode = de.maxhenkel.voicechat.voice.client.MicrophoneActivationType.PTT;
         boolean push = config.microphoneActivationType.get() == mode;
-        button(left, y + ROW, half(), push ? "Передача · по кнопке" : "Передача · по голосу", true, push, () -> {
+        button(settingsLeft, y + ROW, half(), push ? "Передача · по кнопке" : "Передача · по голосу", true, push, () -> {
             config.microphoneActivationType.set(push ? de.maxhenkel.voicechat.voice.client.MicrophoneActivationType.VOICE : mode).save();
             reloadVoice();
             build();
@@ -1301,17 +1359,17 @@ public final class LobbyScreen extends Screen {
             button(second(), y + ROW, half(), "Говорить · " + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
                     true, rebinding == key, () -> { rebinding = key; build(); });
         }
-        deviceButton(left, y + ROW * 2, "Микрофон", config.microphone, true);
-        deviceButton(left, y + ROW * 3, "Вывод", config.speaker, false);
-        m_142416_(new AudioSlider(left, y + ROW * 4, "Громкость", 0, 3, config.voiceChatVolume.get(), value ->
+        deviceButton(settingsLeft, y + ROW * 2, "Микрофон", config.microphone, true);
+        deviceButton(settingsLeft, y + ROW * 3, "Вывод", config.speaker, false);
+        m_142416_(new AudioSlider(settingsLeft, y + ROW * 4, "Громкость", 0, 3, config.voiceChatVolume.get(), value ->
                 config.voiceChatVolume.set(value).save(), true));
         m_142416_(new AudioSlider(second(), y + ROW * 4, "Усиление", -40, 24, config.microphoneGain.get(), value ->
                 config.microphoneGain.set(value).save(), false));
         if (!push) {
-            m_142416_(new AudioSlider(left, y + ROW * 5, "Порог", -127, 0, config.voiceActivationThreshold.get(),
+            m_142416_(new AudioSlider(settingsLeft, y + ROW * 5, "Порог", -127, 0, config.voiceActivationThreshold.get(),
                     value -> config.voiceActivationThreshold.set(value).save(), false));
         }
-        button(left, y + ROW * 6, half(), "Тест · микрофон", !setup, false, () -> testVoice(false));
+        button(settingsLeft, y + ROW * 6, half(), "Тест · микрофон", !setup, false, () -> testVoice(false));
         button(second(), y + ROW * 6, half(), "Тест · интерком", !setup, false, () -> testVoice(true));
         button(second(), y + ROW * 5, half(), "Акустика", true, false, () -> {
             settings = Settings.ACOUSTICS;
@@ -1323,7 +1381,7 @@ public final class LobbyScreen extends Screen {
             de.maxhenkel.voicechat.configbuilder.entry.ConfigEntry<String> entry, boolean microphone) {
         String current = entry.get();
         String label = current.isEmpty() ? "По умолчанию" : current;
-        var widget = button(x, y, right - left, name + " · " + label, true, false, () -> {
+        var widget = button(x, y, right - settingsLeft, name + " · " + label, true, false, () -> {
             var devices = new ArrayList<String>();
             devices.add("");
             devices.addAll(microphone ? de.maxhenkel.voicechat.voice.client.microphone.MicrophoneManager.deviceNames()
@@ -1354,17 +1412,17 @@ public final class LobbyScreen extends Screen {
     private void buildAcoustics(int y) {
         var config = com.sonicether.soundphysics.SoundPhysicsMod.CONFIG;
         if (config == null) return;
-        acousticToggle(left, y, "Обработка звука", config.enabled);
+        acousticToggle(settingsLeft, y, "Обработка звука", config.enabled);
         acousticToggle(second(), y, "Обработка голосов", config.simpleVoiceChatIntegration);
-        acousticToggle(left, y + ROW, "Направление звука", config.soundDirectionEvaluation);
+        acousticToggle(settingsLeft, y + ROW, "Направление звука", config.soundDirectionEvaluation);
         acousticToggle(second(), y + ROW, "Слышать своё эхо", config.hearSelf);
-        m_142416_(new AudioSlider(left, y + ROW * 2, "Эхо", 0.1, 2, config.reverbGain.get(), value -> {
+        m_142416_(new AudioSlider(settingsLeft, y + ROW * 2, "Эхо", 0.1, 2, config.reverbGain.get(), value -> {
             config.reverbGain.set(value.floatValue()).save();
             config.reloadClient();
         }, true));
         m_142416_(new AudioSlider(second(), y + ROW * 2, "Стены", 0, 3, config.defaultBlockOcclusionFactor.get(),
                 value -> config.defaultBlockOcclusionFactor.set(value.floatValue()).save(), true));
-        m_142416_(new AudioSlider(left, y + ROW * 3, "Затухание", 0.1, 1, config.attenuationFactor.get(),
+        m_142416_(new AudioSlider(settingsLeft, y + ROW * 3, "Затухание", 0.1, 1, config.attenuationFactor.get(),
                 value -> config.attenuationFactor.set(value.floatValue()).save(), true));
         button(second(), y + ROW * 3, half(), "Сбросить акустику", true, false, () -> {
             config.enabled.reset().save();
@@ -1430,7 +1488,7 @@ public final class LobbyScreen extends Screen {
     }
 
     private void buildSettings() {
-        int tabWidth = (right - left + GAP) / Settings.values().length - GAP;
+        int tabWidth = settingsLeft - left - GAP;
         for (Settings tab : Settings.values()) {
             String name = switch (tab) {
                 case MUSIC -> "Музыка";
@@ -1440,17 +1498,19 @@ public final class LobbyScreen extends Screen {
                 case ACOUSTICS -> "Акустика";
                 case UPDATES -> "Обновления";
             };
-            var tabButton = (FlatButton) button(left + tab.ordinal() * (tabWidth + GAP), content, tabWidth, name, true, settings == tab,
+            var tabButton = (FlatButton) button(left, content + tab.ordinal() * (ROW + 3), tabWidth, name, true, settings == tab,
                     () -> { changePage(false); settings = tab; rebinding = null; build(); });
             tabButton.fit = true;
         }
+        var minecraft = (FlatButton) button(left, content + Settings.values().length * (ROW + 3), tabWidth,
+                MenuFrame.label("lockdown.menu.minecraft").getString(), true, false,
+                () -> f_96541_.m_91152_(new VanillaSettingsScreen(this)));
+        minecraft.fit = true;
         int y = content + 21;
-        if (settings == Settings.MUSIC) button(second(), y + ROW, half(), "Настройки Minecraft", true, false,
-                () -> f_96541_.m_91152_(new net.minecraft.client.gui.screens.OptionsScreen(this, f_96541_.f_91066_)));
         if (settings == Settings.UPDATES) {
             var prefs = LobbyPreferences.get();
             for (boolean auto : new boolean[]{false, true}) {
-                var choice = (FlatButton) button(left, y + (auto ? ROW : 0), right - left,
+                var choice = (FlatButton) button(settingsLeft, y + (auto ? ROW : 0), right - settingsLeft,
                         auto ? "Скачивать автоматически" : "Только уведомлять", true, auto == prefs.autoUpdate, () -> {
                             prefs.autoUpdate = auto;
                             prefs.save();
@@ -1460,22 +1520,22 @@ public final class LobbyScreen extends Screen {
                 choice.fit = true;
             }
         } else if (settings == Settings.MUSIC) {
-            m_142416_(new VolumeSlider(left, y, half(), false));
+            m_142416_(new VolumeSlider(settingsLeft, y, half(), false));
             m_142416_(new VolumeSlider(second(), y, half(), true));
-            button(left, y + ROW, half(), "Следующий трек", true, false, () -> LobbyMusic.skip(f_96541_));
+            button(settingsLeft, y + ROW, half(), "Следующий трек", true, false, () -> LobbyMusic.skip(f_96541_));
             int trackY = y + 2 * ROW + 2;
             var tracks = Arrays.stream(LobbyMusic.Track.values()).filter(LobbyMusic.Track::available).toList();
             int amount = Math.max(1, (bottom - trackY - ROW) / ROW);
             int last = (tracks.size() - 1) / amount;
             playlistPage = Math.min(playlistPage, last);
             for (var track : tracks.subList(playlistPage * amount, Math.min(tracks.size(), (playlistPage + 1) * amount))) {
-                var widget = button(left, trackY, right - left, (track.enabled() ? "✓ " : "× ") + track.title,
+                var widget = button(settingsLeft, trackY, right - settingsLeft, (track.enabled() ? "✓ " : "× ") + track.title,
                         true, track.enabled(), () -> { LobbyMusic.toggle(track); build(); });
                 widget.m_257544_(Tooltip.m_257550_(label(track.enabled() ? "Убрать из плейлиста" : "Вернуть в плейлист")));
                 trackY += ROW;
             }
             if (last > 0) {
-                button(left, bottom - ROW, half(), "‹", playlistPage > 0, false, () -> { playlistPage--; build(); });
+                button(settingsLeft, bottom - ROW, half(), "‹", playlistPage > 0, false, () -> { playlistPage--; build(); });
                 button(second(), bottom - ROW, half(), "›", playlistPage < last, false, () -> { playlistPage++; build(); });
             }
         } else if (settings == Settings.VOICE) {
@@ -1490,7 +1550,7 @@ public final class LobbyScreen extends Screen {
                     "Граб", "Удар", "Обоняние", "Смягчение", "Ползание"};
             for (int i = 0; i < keys.length; i++) {
                 KeyMapping key = keys[i];
-                int x = i % 2 == 0 ? left : second();
+                int x = i % 2 == 0 ? settingsLeft : second();
                 var clash = LobbyClient.conflictFor(key, f_96541_);
                 var widget = button(x, y + i / 2 * 20, half(), (clash == null ? "" : "! ") + names[i] + " · "
                                 + (rebinding == key ? "Нажмите клавишу" : BindingLabel.of(key)),
@@ -1505,10 +1565,10 @@ public final class LobbyScreen extends Screen {
     private void buildPalette(int y) {
         var preferences = LobbyPreferences.get();
         var choices = LobbyPreferences.Palette.values();
-        int column = (right - left - 2 * GAP) / 3;
+        int column = (right - settingsLeft - 2 * GAP) / 3;
         for (int i = 0; i < choices.length; i++) {
             var choice = choices[i];
-            var widget = (FlatButton) button(left + i % 3 * (column + GAP),
+            var widget = (FlatButton) button(settingsLeft + i % 3 * (column + GAP),
                     y + i / 3 * ROW, column, choice.label, true, preferences.palette == choice, () -> {
                         preferences.palette = choice;
                         preferences.save();
@@ -1517,8 +1577,8 @@ public final class LobbyScreen extends Screen {
             widget.paletteChoice = choice;
         }
         int top = y + 3 * ROW + 5;
-        int size = Math.max(32, Math.min(87, Math.min(bottom + 18 - top, right - left - 75)));
-        colorPicker = new LobbyColorPicker(f_96547_, left, top, size, right - left);
+        int size = Math.max(32, Math.min(87, Math.min(bottom + 18 - top, right - settingsLeft - 75)));
+        colorPicker = new LobbyColorPicker(f_96547_, settingsLeft, top, size, right - settingsLeft);
         m_142416_(colorPicker.input());
     }
 
@@ -1529,35 +1589,43 @@ public final class LobbyScreen extends Screen {
         matrix.m_85841_(scale, scale, 1);
         renderScale = scale;
         try {
-            drawMenu(graphics, (int) (mouseX / scale), (int) (mouseY / scale), partialTick, null);
+            drawMenu(graphics, (int) (mouseX / scale), (int) (mouseY / scale), partialTick);
         } finally {
             renderScale = 1;
             matrix.m_85849_();
         }
     }
 
-    public void drawConnection(GuiGraphics graphics, String message, Button cancel, int mx, int my, float delta) {
-        var matrix = graphics.m_280168_();
-        matrix.m_85836_();
-        matrix.m_85841_(scale, scale, 1);
-        renderScale = scale;
-        try {
-            drawMenu(graphics, -1, -1, delta, message);
-        } finally {
-            renderScale = 1;
-            matrix.m_85849_();
+    public void connecting(GuiGraphics g, net.minecraft.network.chat.Component status, Button cancel, int width, int height) {
+        int x = Math.round(left * scale);
+        int y = Math.round(content * scale);
+        int end = Math.round(right * scale);
+        if (end <= x || end > width || y >= height - 40) {
+            x = width / 4;
+            y = height / 2;
+            end = width - x;
         }
-        cancel.m_88315_(graphics, mx, my, delta);
+        g.m_280509_(0, 0, width, height, palette().background);
+        LobbyBackground.render(g, width, height, palette().background);
+        MenuFrame.brand(g, f_96547_, Math.round(menuX * scale), y);
+        for (var child : m_6702_()) {
+            if (child instanceof FlatButton button && button.m_252754_() == menuX) {
+                var old = button.f_93623_;
+                button.f_93623_ = false;
+                var pose = g.m_280168_();
+                pose.m_85836_();
+                pose.m_85841_(scale, scale, 1);
+                button.m_88315_(g, -1, -1, 0);
+                pose.m_85849_();
+                button.f_93623_ = old;
+            }
+        }
+        MenuFrame.text(g, f_96547_, MenuFrame.label("lockdown.menu.connect"), x, y, end - x, LIGHT);
+        MenuFrame.text(g, f_96547_, status, x, y + 22, end - x - 83, MUTED);
+        MenuFrame.place(cancel, end - 78, y + 17, 78, 18);
     }
 
-    public Button connectionButton(Runnable action) {
-        var button = new FlatButton(Math.round(second() * scale), Math.round((content + 25) * scale),
-                Math.round(half() * scale), "Отмена", false, action);
-        button.fit = true;
-        return button;
-    }
-
-    private void drawMenu(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, String connection) {
+    private void drawMenu(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         var palette = palette();
         graphics.m_280509_(0, 0, f_96543_, f_96544_, palette.background);
         if (state.phase() == Lockdown.Phase.LOBBY || state.phase() == Lockdown.Phase.COUNTDOWN) {
@@ -1597,21 +1665,12 @@ public final class LobbyScreen extends Screen {
         if (!chatExpanded && page == Page.PROFILE) motion.stats(graphics, second(), statsY, half(), 13, 14);
         if (standalone() && opening >= 1) line(graphics, DirectoryHttp.VERSION, menuX, Math.min(titleY + titleHeight + 3, content - 10), 70, MUTED);
 
-        if (connection != null) {
-            line(graphics, connection, left, content + 29, half(), LIGHT);
-            for (var child : m_6702_()) {
-                if (child instanceof FlatButton button && button.m_252754_() == menuX)
-                    button.m_88315_(graphics, -1, -1, partialTick);
-            }
-            renderFooter(graphics);
-            return;
-        }
         if (!chatExpanded) {
             float progress = motion.pageProgress(content, content);
             pose.m_85836_();
             pose.m_85837_((1 - progress) * 8, 0, 0);
             graphics.m_280246_(1, 1, 1, progress);
-            renderContent(graphics);
+            if (!pane.active()) renderContent(graphics);
             graphics.m_280262_();
             graphics.m_280246_(1, 1, 1, 1);
             pose.m_85849_();
@@ -1624,6 +1683,7 @@ public final class LobbyScreen extends Screen {
             releases.layout(f_96547_, notes, releasesX, 8 + header, releasesWidth, Math.max(20, releasesHeight - header));
             releases.render(graphics, f_96547_, mouseX, mouseY);
         }
+        if (!chatExpanded) pane.draw(graphics, mouseX, mouseY, partialTick, scale);
         if (colorPicker != null) colorPicker.render(graphics, f_96547_);
         super.m_88315_(graphics, mouseX, mouseY, partialTick);
         if (!chatExpanded && (page == Page.TIMES || page == Page.RULES)) {
@@ -1685,6 +1745,7 @@ public final class LobbyScreen extends Screen {
         y /= scale;
         dx /= scale;
         dy /= scale;
+        if (!chatExpanded && pane.drag(x, y, button, dx, dy)) return true;
         if (page == Page.EXTRAS && extrasPanel.drag(button, dx)) return true;
         if (rotating && button == 0) {
             skinYaw = (skinYaw + (float) dx * 3) % 360;
@@ -1699,6 +1760,7 @@ public final class LobbyScreen extends Screen {
     @Override public boolean m_6348_(double x, double y, int button) {
         x /= scale;
         y /= scale;
+        if (!chatExpanded && pane.release(x, y, button)) return true;
         if (page == Page.EXTRAS && extrasPanel.release(button)) return true;
         if (button == 0 && rotating) {
             rotating = false;
@@ -1885,17 +1947,18 @@ public final class LobbyScreen extends Screen {
                 line(graphics, SharedShop.label() + (SharedShop.active() ? " · " + SharedShop.status() : ""), second(), content, half(), MUTED);
             }
             case SETTINGS -> {
+                line(graphics, MenuFrame.label("lockdown.menu.mod").getString(), settingsLeft, content + 4, right - settingsLeft, LIGHT);
                 if (settings == Settings.UPDATES) {
-                    line(graphics, "Установлено · " + DirectoryHttp.VERSION, left, content + 66, right - left, LIGHT);
-                    line(graphics, ModUpdates.notice(), left, content + 81, right - left, MUTED);
+                    line(graphics, "Установлено · " + DirectoryHttp.VERSION, settingsLeft, content + 66, right - settingsLeft, LIGHT);
+                    line(graphics, ModUpdates.notice(), settingsLeft, content + 81, right - settingsLeft, MUTED);
                 } else if (settings == Settings.VOICE) {
                     var connection = de.maxhenkel.voicechat.voice.client.ClientManager.getPlayerStateManager();
                     String status = connection == null || connection.isDisconnected() ? "Голосовой сервер не подключён"
                             : connection.isDisabled() ? "Голосовой чат выключен" : "Голосовой сервер подключён";
-                    line(graphics, status, left, content + 155, right - left, MUTED);
+                    line(graphics, status, settingsLeft, content + 155, right - settingsLeft, MUTED);
                 } else if (settings == Settings.KEYS) {
                     line(graphics, "Клавиатура или мышь. Backspace очищает, Esc отменяет.",
-                            left, content + 163, right - left, MUTED);
+                            settingsLeft, content + 163, right - settingsLeft, MUTED);
                 }
             }
         }
@@ -1904,7 +1967,7 @@ public final class LobbyScreen extends Screen {
     private void renderGame(GuiGraphics graphics) {
         var integrated = f_96541_.m_91092_();
         if (state.phase() == Lockdown.Phase.LOBBY && integrated != null && integrated.m_6992_()) {
-            line(graphics, "LAN · " + integrated.m_7010_(), second(), bottom - 2 * ROW + 4, half(), MUTED);
+            if (!state.joined()) line(graphics, "LAN · " + integrated.m_7010_(), left, content + 89, half(), MUTED);
         }
         if (state.phase() == Lockdown.Phase.COUNTDOWN) {
             line(graphics, "Начало раунда через " + state.seconds() + " сек.", left, content + 5, right - left, LIGHT);
@@ -2008,6 +2071,7 @@ public final class LobbyScreen extends Screen {
         mouseX /= scale;
         mouseY /= scale;
         if (!chatExpanded && state.phase() != Lockdown.Phase.COUNTDOWN && releases.wheel(mouseX, mouseY, delta)) return true;
+        if (!chatExpanded && pane.scroll(mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.ADMIN && adminPanel.scroll(mouseX, mouseY, delta)) return true;
         if (!chatExpanded && page == Page.EXTRAS && extrasPanel.scroll(mouseX, mouseY, delta)) return true;
         if (chatInput != null && mouseX >= chatLeft && mouseX < chatRight
@@ -2029,6 +2093,10 @@ public final class LobbyScreen extends Screen {
         y /= scale;
         if (state.phase() == Lockdown.Phase.COUNTDOWN) return super.m_6375_(x, y, button);
         if (rebinding == null) {
+            if (!chatExpanded && pane.active()) {
+                if (pane.in(x, y)) m_7522_(null);
+                if (pane.click(x, y, button)) return true;
+            }
             if (button == 0 && !chatExpanded && releases.click(f_96541_, this, x, y)) return true;
             if (button == 0 && !chatExpanded && page == Page.SHOP && shopSkills.click(x, y)) return true;
             if (button == 0 && !chatExpanded && (page == Page.SKINS || page == Page.SHOP) && x >= second() && x < right
@@ -2075,6 +2143,7 @@ public final class LobbyScreen extends Screen {
             build();
             return true;
         }
+        if (!chatExpanded && pane.key(key, scan, modifiers)) return true;
         if (page == Page.ONLINE && online.key(key, modifiers)) return true;
         if (page == Page.TIMES && (key == 257 || key == 335)
                 && java.util.Arrays.stream(timeInputs).anyMatch(EditBox::m_142518_)) {
@@ -2105,18 +2174,36 @@ public final class LobbyScreen extends Screen {
     }
 
     @Override
+    public boolean m_5534_(char value, int mods) {
+        return !chatExpanded && pane.type(value, mods) || super.m_5534_(value, mods);
+    }
+
+    @Override public boolean m_7920_(int key, int scan, int mods) {
+        return !chatExpanded && pane.releaseKey(key, scan, mods) || super.m_7920_(key, scan, mods);
+    }
+
+    @Override
     public boolean m_6913_() {
         return !HealthSync.lobby.locked();
     }
 
     @Override
     public void m_7379_() {
-        if (standalone()) {
-            pendingWorldAction = null;
-            if (page != Page.PLAY) backToPlay();
+        if (pane.active()) {
+            pane.back();
             return;
         }
-        if (page == Page.ONLINE || page == Page.HISTORY) {
+        if (page == Page.ONLINE) {
+            if (!online.back()) backFromOnline();
+            return;
+        }
+        if (standalone()) {
+            pendingWorldAction = null;
+            if (page == Page.PUBLIC || page == Page.SAVED) navigate(Page.LOCAL);
+            else if (page != Page.PLAY) backToPlay();
+            return;
+        }
+        if (page == Page.HISTORY) {
             backToPlay();
             return;
         }
@@ -2207,7 +2294,7 @@ public final class LobbyScreen extends Screen {
     }
 
     Button button(int x, int y, int width, String text, boolean enabled, boolean selected, Runnable action) {
-        var widget = new FlatButton(x, y, width, text, selected, action);
+        var widget = new FlatButton(x, y, width, ROW - 1, text, selected, action);
         widget.fit = true;
         widget.owner = this;
         widget.f_93623_ = enabled;

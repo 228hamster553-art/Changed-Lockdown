@@ -1,0 +1,48 @@
+name: Lockdown Worker
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - cloudflare/**
+      - tools/online-*.mjs
+      - tools/music.json
+      - wrangler.jsonc
+      - package*.json
+      - .github/workflows/worker.yml
+permissions:
+  contents: write
+concurrency: lockdown-worker
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test tools/online-*.test.mjs cloudflare/worker.test.mjs
+      - run: node cloudflare/deploy.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Publish verified workers.dev address
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code origin refs/heads/cloudflare-endpoint >/dev/null; then
+            git fetch origin cloudflare-endpoint
+            git switch -c cloudflare-endpoint FETCH_HEAD
+          else
+            git switch --orphan cloudflare-endpoint
+          fi
+          cp build/endpoint.json endpoint.json
+          git add endpoint.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Lockdown Worker address"
+            git push origin HEAD:cloudflare-endpoint
+          fi

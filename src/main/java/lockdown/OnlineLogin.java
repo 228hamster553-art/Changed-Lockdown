@@ -3,8 +3,6 @@ package lockdown;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -14,13 +12,12 @@ import net.minecraft.client.Minecraft;
 
 final class OnlineLogin implements OnlineDirectory.Login {
     private static final String DISCOVERY =
-            "https://api.github.com/repos/228hamster553-art/Changed-Lockdown/contents/endpoint.json?ref=online-endpoint";
+            "https://raw.githubusercontent.com/228hamster553-art/Changed-Lockdown/cloudflare-endpoint/endpoint.json";
     private static final long DISCOVERY_RETRY = 15_000;
     private static final long DISCOVERY_INTERVAL = 300_000;
     private static final long AUTH_RETRY = 5_000;
 
     private record Published(String url) {}
-    private record GitHubFile(String encoding, String content) {}
     private record Challenge(String challenge) {}
     private record Issued(String token, long expires) {}
     private record Saved(UUID player, String url, String token, long expires) {
@@ -49,19 +46,18 @@ final class OnlineLogin implements OnlineDirectory.Login {
         long now = System.currentTimeMillis();
         if (discovery != null && (!discovery.isDone() || now < nextDiscovery)) return discovery;
         nextDiscovery = now + DISCOVERY_RETRY;
-        discovery = DirectoryHttp.request(URI.create(DISCOVERY + "&slot=" + now / 5000), "", null, 4096)
+        discovery = DirectoryHttp.request(URI.create(DISCOVERY), "", null, 4096)
                 .thenApply(raw -> {
-                    var file = DirectoryHttp.JSON.fromJson(raw, GitHubFile.class);
-                    if (file == null || !"base64".equals(file.encoding()) || file.content() == null)
-                        throw new IllegalStateException("Нет публичного адреса Lockdown. Проверьте запуск ретранслятора.");
-                    var data = new String(Base64.getMimeDecoder().decode(file.content()), StandardCharsets.UTF_8);
-                    var published = DirectoryHttp.JSON.fromJson(data, Published.class);
+                    var published = DirectoryHttp.JSON.fromJson(raw, Published.class);
                     if (published == null || published.url() == null || !published.url().startsWith("https://"))
-                        throw new IllegalStateException("Нет публичного адреса Lockdown. Проверьте, запущен ли ретранслятор.");
+                        throw new IllegalStateException("Сервис Lockdown ещё не развёрнут.");
                     String url = DirectoryHttp.endpoint(published.url(), "").toString();
+                    if (!url.matches("https://changed-lockdown\\.[a-z0-9-]+\\.workers\\.dev"))
+                        throw new IllegalStateException("Некорректный адрес сервиса Lockdown.");
                     setDiscovered(url);
                     return url;
-                });
+                }).exceptionallyCompose(error -> CompletableFuture.failedFuture(
+                        new IllegalStateException("Нет связи с каталогом сервиса Lockdown.")));
         return discovery;
     }
 
@@ -71,7 +67,7 @@ final class OnlineLogin implements OnlineDirectory.Login {
     }
 
     @Override public synchronized void unreachable(OnlineDirectory.Access access) {
-        if (ServerDirectory.configuredUrl().isEmpty() && access.url().equals(ServerDirectory.url()))
+        if (System.getProperty("lockdown.directory", "").isEmpty() && discovery != null)
             nextDiscovery = Math.min(nextDiscovery, System.currentTimeMillis() + DISCOVERY_RETRY);
     }
 

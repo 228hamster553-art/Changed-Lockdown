@@ -64,10 +64,10 @@
 Операции недели|WorldStats.operations ProfileExtras.rotate ProfileExtras.event LobbyExtras.renderWeek
 Сводка релизов|LobbyScreen.buildReleases ReleaseNotes.refresh ReleasePanel.wheel ReleasePanel.click
 Каталог серверов|LobbyScreen.buildServerTabs ServerBrowser.refresh ServerBrowser.connect ServerPublication.tick
-Публичные лобби и рейтинг|LobbyScreen.buildPlay OnlineScreen.search OnlineLogin.discover OnlineLogin.authenticate OnlineDirectory.request OnlineHost.tick OnlineClient.connect OnlineRelay.bridge OnlineHost.finish
+Публичные лобби и рейтинг|LobbyScreen.buildPlay OnlineScreen.search OnlineLogin.discover OnlineLogin.authenticate OnlineDirectory.request OnlineHost.tick OnlineClient.connect OnlineClient.waitForHost OnlineHost.finish
 Магазин музыки|LobbyExtras.music SharedShop.buy LobbyMusic.preview LobbyMusic.tick
 Возврат в матч|HealthSync.lobby MatchReturn.disconnected Lockdown.reserve ReturnSeat.spawn Lockdown.resume ReturnSeat.restore
-Автообновление|LobbyScreen.buildReleases ModUpdates.check ModUpdates.download UpdateScreen ModUpdates.install
+Автообновление|LobbyScreen.buildReleases ModUpdates.check ModUpdates.download UpdateScreen.m_7856_ ModUpdates.install
 Аварии и питание|LobbyScreen.buildRules LobbyRoom.handle Lockdown.launchRound FacilitySystems.start FacilitySystems.tickEmergency FacilitySystems.tickCircuitDoors ArenaLights.apply AccessControl.setDoor ExitObjective.tick
 Обходы и связь|Lockdown.lockAccessDoors FacilitySystems.use FacilityDisplay.tick FacilitySystems.input FacilitySystems.tickGrate FacilitySystems.signal RoundHud.render
 Редактор карты|MapToolScreen.m_7856_ MapEditor.handle MapEditor.block MapEditor.capture MapLayout.m_7176_ MapExport.export MapTemplate.install B01Map.create
@@ -76,4 +76,7 @@
 Панель владельца|LobbyScreen.buildNavigation AdminPanel.refresh AdminPanel.preview AdminPanel.commit
 Модовые сохранения|WorldStats.connect PlayerProgress.receive ShopProof.issue WorldStats.confirm ShopProof.redeem WorldStats.openSharedRound WorldStats.finishSharedRound WorldStats.flushSharedRounds
 Бег|RunClient.held RunClient.steer Stamina.update Stamina.runningCost RunAnimation.apply
-Оформление Minecraft|LobbyClient.openVoiceMenu VanillaSettingsScreen.navigate VanillaSettingsScreen.m_88315_ ScreenTheme.background ScreenTheme.widget SettingsScissorMixin.lockdown$left
+Оформление Minecraft|LobbyClient.openVoiceMenu LobbyPane.route LobbyPane.draw VanillaSettingsScreen.route VanillaSettingsScreen.m_88315_ ScreenTheme.background ScreenTheme.widget SettingsScissorMixin.lockdown$left
+
+
+Публикация через e4mc|OnlineScreen.host HostWorld.open HostWorld.prepare HostWorld.tick Lockdown.lobbyRequest OnlineHost.listen OnlineTunnel.start OnlineTunnel.assigned OnlineTunnel.address OnlineTunnel.ping OnlineHost.tick OnlineHost.close OnlineTunnel.stop

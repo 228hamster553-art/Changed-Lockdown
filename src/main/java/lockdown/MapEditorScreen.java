@@ -53,20 +53,23 @@ final class MapEditorScreen extends Screen {
     @Override protected void m_7856_() {
         m_169413_();
         rows.clear();
-        width = Math.min(458, f_96543_ - 12);
-        height = Math.min(284, f_96544_ - 10);
-        x = (f_96543_ - width) / 2;
-        y = (f_96544_ - height) / 2;
-        int tabWidth = (width - 12) / TABS.length;
+        var box = MenuFrame.dock(this);
+        x = box.x();
+        y = box.top();
+        width = box.width();
+        height = box.height();
         for (int i = 0; i < TABS.length; i++) {
             int tab = i;
-            button(x + 6 + i * tabWidth, y + 20, tabWidth - 2, TABS[i], selectedTab == i, () -> {
+            var control = m_142416_(MenuFrame.action(Component.m_237113_(TABS[i]), selectedTab == i, () -> {
                 selectedTab = tab;
                 scroll = 0;
                 m_7856_();
-            });
+            }));
+            MenuFrame.nav(box, control, i, TABS.length + 1);
         }
-        int top = y + 44;
+        MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label("gui.back"), false, this::m_7379_)),
+                TABS.length, TABS.length + 1);
+        int top = y + 22;
         switch (selectedTab) {
             case 0 -> boundaries();
             case 1 -> { zones(top); top += 22; }
@@ -81,8 +84,8 @@ final class MapEditorScreen extends Screen {
             Row row = rows.get(i + scroll);
             button(x + 7, top + i * 18, width - 14, row.label(), row.selected(), row.click());
         }
-        button(x + 6, bottom + 2, width - 95, "Отменить последнее действие", false, () -> send(MapEditor.Action.UNDO, ""));
-        button(x + width - 85, bottom + 2, 79, "Закрыть", false, this::m_7379_);
+        button(x + 6, bottom + 2, width - 12, MenuFrame.label("lockdown.menu.undo").getString(),
+                false, () -> send(MapEditor.Action.UNDO, ""));
     }
 
     private void boundaries() {
@@ -271,13 +274,13 @@ final class MapEditorScreen extends Screen {
     }
 
     @Override public void m_88315_(GuiGraphics g, int mx, int my, float partial) {
-        g.m_280509_(x, y, x + width, y + height, 0xee111418);
+
         String notice = view.m_128461_("Notice");
         String text = notice.isBlank() ? "Редактор карты" : notice;
         if (view.m_128441_("First") && view.m_128441_("Second")) {
             text += " · " + MapLayout.Box.between(MapLayout.pos(view, "First"), MapLayout.pos(view, "Second")).dimensions();
         }
-        ProfileCard.fit(g, f_96547_, text, x + 7, y + 6, width - 14, LobbyScreen.LIGHT);
+        MenuFrame.frame(this, g, f_96547_, Component.m_237113_(text));
         super.m_88315_(g, mx, my, partial);
     }
 

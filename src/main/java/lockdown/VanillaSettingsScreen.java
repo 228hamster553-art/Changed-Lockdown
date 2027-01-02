@@ -11,7 +11,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraftforge.client.event.ScreenEvent;
 
 final class VanillaSettingsScreen extends Screen {
-    private static final String TITLE = "Changed: Lockdown";
     private static final List<String> LABELS = List.of("options.video", "options.sounds", "options.language",
             "options.controls", "options.accessibility.title", "options.resourcepack", "lockdown.settings.general");
     private record View(Screen screen, int category) {}
@@ -30,23 +29,22 @@ final class VanillaSettingsScreen extends Screen {
     }
 
     @Override protected void m_7856_() {
-        int margin = Math.max(5, Math.min(20, f_96543_ / 45));
-        int navWidth = Math.max(68, Math.min(146, f_96543_ / 4));
-        panelX = margin * 2 + navWidth;
-        panelY = Math.max(26, Math.min(52, f_96544_ / 8));
-        panelWidth = Math.max(1, f_96543_ - panelX - margin);
-        panelHeight = Math.max(1, f_96544_ - panelY - margin);
+        var box = MenuFrame.dock(this);
+        panelX = box.x();
+        panelY = box.top();
+        panelWidth = box.width();
+        panelHeight = box.height();
         scale = Math.min(1, Math.min(panelWidth / 322f, panelHeight / 220f));
         contentWidth = (int) Math.floor(panelWidth / scale);
         contentHeight = (int) Math.floor(panelHeight / scale);
-        int step = Math.max(1, Math.min(24, panelHeight / (LABELS.size() + 1)));
+
         for (int i = 0; i < LABELS.size(); i++) {
             int index = i;
-            m_142416_(new LobbyScreen.FlatButton(margin, panelY + i * step, navWidth, Math.max(1, step - 2),
-                    Component.m_237115_(LABELS.get(i)).getString(), i == category, () -> choose(index)));
+            MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label(LABELS.get(i)), i == category,
+                    () -> choose(index))), i, LABELS.size() + 1);
         }
-        m_142416_(new LobbyScreen.FlatButton(margin, panelY + LABELS.size() * step, navWidth, Math.max(1, step - 2),
-                Component.m_237115_("gui.back").getString(), false, this::leave));
+        MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label("gui.back"), false, this::m_7379_)),
+                LABELS.size(), LABELS.size() + 1);
         if (content == null) content = section(category);
         content.m_6575_(f_96541_, contentWidth, contentHeight);
     }
@@ -82,6 +80,11 @@ final class VanillaSettingsScreen extends Screen {
 
     static boolean navigate(ScreenEvent.Opening event) {
         if (!(event.getCurrentScreen() instanceof VanillaSettingsScreen settings)) return false;
+        return settings.route(event);
+    }
+
+    boolean route(ScreenEvent.Opening event) {
+        var settings = this;
         var target = event.getNewScreen();
         if (target == settings) {
             event.setCanceled(true);
@@ -115,15 +118,8 @@ final class VanillaSettingsScreen extends Screen {
 
     @Override public void m_88315_(GuiGraphics g, int x, int y, float ticks) {
         ScreenTheme.background(this, g);
-        int titleX = Math.max(5, Math.min(20, f_96543_ / 45));
-        float titleScale = Math.min(2.4f, Math.min((f_96543_ - titleX * 2f) / f_96547_.m_92895_(TITLE), (panelY - 8) / 10f));
         var pose = g.m_280168_();
-        pose.m_85836_();
-        pose.m_252880_(titleX, (panelY - 9 * titleScale) / 2f, 0);
-        pose.m_85841_(titleScale, titleScale, 1);
-        g.m_280488_(f_96547_, TITLE, 0, 0, LobbyScreen.LIGHT);
-        pose.m_85849_();
-        ScreenTheme.panel(g, panelX, panelY, panelX + panelWidth, panelY + panelHeight, false);
+        if (ScreenTheme.pane() == null) MenuFrame.brand(g, f_96547_, 12, panelY);
         super.m_88315_(g, x, y, ticks);
         g.m_280588_(panelX, panelY, panelX + panelWidth, panelY + panelHeight);
         pose.m_85836_();
