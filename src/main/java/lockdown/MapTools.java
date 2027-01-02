@@ -58,7 +58,9 @@ final class MapTools {
         REMOVE_SURVIVOR("remove_survivor", "Удалить спавн выживших", SURVIVOR),
         REMOVE_HUNTER("remove_hunter", "Удалить спавн охотников", HUNTER),
         REMOVE_EXIT("remove_exit", "Удалить выход", EXIT),
-        POWER("power", "Распределение питания", "ПКМ: щиток → генератор → два устройства · Shift + ПКМ — сброс");
+        POWER("power", "Распределение питания", "ПКМ: щиток → генератор → два устройства · Shift + ПКМ — сброс"),
+        DOOR_SMALL("door_small", "Раздвижная дверь 2×2", "ПКМ по полу · две створки"),
+        VENT_PLACE("vent_place", "Поставить люк Changed", "ПКМ по опоре · ставит штатный люк");
 
         final String id;
         final String label;
@@ -152,11 +154,15 @@ final class MapTools {
                 if (player.m_20161_() && (level.m_8055_(clicked).m_60713_(block)
                         || tool == Tool.BOX && level.m_8055_(clicked).m_60713_(StandardObjectives.OPEN_BOX.get()))) {
                     level.m_46961_(clicked, false);
+                    if (tool == Tool.BOX) MapLayout.get(level).boxLoot.remove(clicked);
+                    MapLayout.get(level).m_77762_();
                     yield "Убрано.";
                 }
                 BlockPos at = clicked.m_7494_();
                 if (face != Direction.UP || !FloorLootSpawns.hasSpace(level, at)) yield "Нужно свободное место над полом.";
-                yield level.m_7731_(at, block.m_49966_(), 3) ? "Установлено." : "Не удалось поставить блок.";
+                var state = block.m_49966_();
+                if (tool == Tool.BOX) state = state.m_61124_(StandardObjectives.ANGLE, MapEditor.angle(player));
+                yield level.m_7731_(at, state, 3) ? "Установлено." : "Не удалось поставить блок.";
             }
             case RUPTURE -> buildRupture(player, level, clicked, face);
             case READER -> AccessControl.get(level).placeOrLink(player, level, clicked, face);
@@ -164,6 +170,7 @@ final class MapTools {
             case POWER -> FacilityWiring.get(level).edit(player, level, clicked);
             case MICROPHONE -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_MICROPHONE.get()));
             case SPEAKER -> placeBlock(player, hit, new ItemStack(RoundItems.INTERCOM_SPEAKER.get()));
+            case VENT_PLACE -> placeBlock(player, hit, new ItemStack(net.ltxprogrammer.changed.init.ChangedBlocks.VENT_HATCH.get()));
             case VENT -> VentNetwork.get(level).edit(player, level, clicked);
             case INTERCOM -> Intercom.use(player, level, clicked) ? null : "Выберите микрофон или громкоговоритель.";
             case FILL -> fill(player, level, clicked.m_121945_(face));
@@ -243,9 +250,12 @@ final class MapTools {
             FloorLootSpawns.refresh(level, at, item, true);
             return "Лут · " + item.m_41786_().getString();
         }
-        if (tool == Tool.DOOR || tool == Tool.GENERATOR) {
+        if (tool == Tool.DOOR || tool == Tool.DOOR_SMALL || tool == Tool.GENERATOR) {
             if (remove) return "Для удаления двери или генератора сломайте блок в творческом режиме.";
             Direction facing = player.m_6350_().m_122424_();
+            if (tool == Tool.DOOR_SMALL) {
+                return AccessControl.placeSmall(level, at, facing) ? "Дверь 2×2 установлена." : "Освободите проём и карманы створок.";
+            }
             boolean placed = tool == Tool.DOOR ? AccessControl.placeDoor(level, at.m_7494_(), facing)
                     : GeneratorObjective.place(level, at.m_7494_(), facing);
             return placed ? "Установлено." : "Нужно свободное место 3×3 и твёрдый пол.";

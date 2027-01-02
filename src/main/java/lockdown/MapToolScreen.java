@@ -41,7 +41,8 @@ final class MapToolScreen extends Screen {
         if (event.getEntity() != client.f_91074_ || client.f_91080_ != null) return;
         event.setCancellationResult(InteractionResult.SUCCESS);
         event.setCanceled(true);
-        client.m_91152_(new MapToolScreen(MapTools.selected(event.getItemStack())));
+        if (MapEditor.enabled() && HealthSync.lobby.canEdit()) MapEditorScreen.request();
+        else client.m_91152_(new MapToolScreen(MapTools.selected(event.getItemStack())));
     }
 
     @SubscribeEvent

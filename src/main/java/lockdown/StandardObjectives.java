@@ -18,16 +18,51 @@ import net.minecraftforge.registries.RegistryObject;
 
 final class StandardObjectives {
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "lockdown");
+    static final net.minecraft.world.level.block.state.properties.IntegerProperty ANGLE =
+            net.minecraft.world.level.block.state.properties.IntegerProperty.m_61631_("angle", 0, 7);
+    private static final net.minecraft.world.phys.shapes.VoxelShape STRAIGHT = Block.m_49796_(3, 0, 3, 13, 10, 13);
+    private static final net.minecraft.world.phys.shapes.VoxelShape DIAGONAL = diagonal();
+
+    private static net.minecraft.world.phys.shapes.VoxelShape diagonal() {
+        var shape = net.minecraft.world.phys.shapes.Shapes.m_83040_();
+        for (int x = 1; x < 15; x++) {
+            int radius = (int)Math.ceil(7.071 - Math.abs(x + .5 - 8));
+            if (radius > 0) shape = net.minecraft.world.phys.shapes.Shapes.m_83110_(shape,
+                    Block.m_49796_(x, 0, 8 - radius, x + 1, 10, 8 + radius));
+        }
+        return shape;
+    }
+
+    static boolean box(net.minecraft.world.level.block.state.BlockState state) {
+        return state.m_60713_(BOX.get()) || state.m_60713_(OPEN_BOX.get());
+    }
+
+    static net.minecraft.world.level.block.state.BlockState boxState(net.minecraft.world.level.block.state.BlockState state, boolean open) {
+        return (open ? OPEN_BOX : BOX).get().m_49966_().m_61124_(ANGLE, state.m_61143_(ANGLE));
+    }
+
     static final RegistryObject<Block> BOX = BLOCKS.register("supply_box", SupplyBox::new);
     static final RegistryObject<Block> OPEN_BOX = BLOCKS.register("supply_box_open", SupplyBox::new);
 
     private static final class SupplyBox extends Block {
-        SupplyBox() { super(properties("oak_planks").m_60955_()); }
+        SupplyBox() {
+            super(properties("oak_planks").m_60955_());
+            m_49959_(m_49966_().m_61124_(ANGLE, 0));
+        }
+
+        @Override protected void m_7926_(net.minecraft.world.level.block.state.StateDefinition.Builder<Block, net.minecraft.world.level.block.state.BlockState> builder) {
+            builder.m_61104_(ANGLE);
+        }
+
+        @Override public net.minecraft.world.phys.shapes.VoxelShape m_5939_(net.minecraft.world.level.block.state.BlockState state,
+                net.minecraft.world.level.BlockGetter level, BlockPos pos, net.minecraft.world.phys.shapes.CollisionContext context) {
+            return m_5940_(state, level, pos, context);
+        }
 
         @Override
         public net.minecraft.world.phys.shapes.VoxelShape m_5940_(net.minecraft.world.level.block.state.BlockState state,
                 net.minecraft.world.level.BlockGetter level, BlockPos pos, net.minecraft.world.phys.shapes.CollisionContext context) {
-            return Block.m_49796_(3, 0, 3, 13, 10, 13);
+            return state.m_61143_(ANGLE) % 2 == 0 ? STRAIGHT : DIAGONAL;
         }
     }
     static final RegistryObject<Block> PUMP = BLOCKS.register("water_pump", () -> new Block(properties("iron_block")));
@@ -54,7 +89,9 @@ final class StandardObjectives {
         for (var point : boxes) {
             BlockPos pos = point.m_122646_();
             if (point.m_122640_().equals(level.m_46472_()) && level.m_8055_(pos).m_60713_(OPEN_BOX.get())) {
-                level.m_7731_(pos, BOX.get().m_49966_(), 3);
+                var state = level.m_8055_(pos);
+                var config = MapLayout.get(level).boxLoot.get(Lockdown.arena(level, pos).original(pos));
+                if (config == null || config.refill() || !config.spent()) level.m_7731_(pos, boxState(state, false), 3);
             }
         }
         pumps.clear();
@@ -87,8 +124,12 @@ final class StandardObjectives {
                     && pos.equals(GeneratorObjective.center(level, pos)) && GeneratorObjective.valid(level, pos)) {
                 generators++;
             }
-            if (state.m_60713_(OPEN_BOX.get())) level.m_7731_(pos, BOX.get().m_49966_(), 3);
-            if (state.m_60713_(BOX.get()) || state.m_60713_(OPEN_BOX.get())) unopened.add(pos.m_7949_());
+            if (box(state)) {
+                var loot = MapLayout.get(level).boxLoot.get(arena.original(pos));
+                boolean open = loot != null && !loot.refill() && loot.spent();
+                if (open != state.m_60713_(OPEN_BOX.get())) level.m_7731_(pos, boxState(state, open), 3);
+                if (!open && loot == null) unopened.add(pos.m_7949_());
+            }
         }
     }
 
@@ -130,10 +171,25 @@ final class StandardObjectives {
         if (box) {
             if (boxes.contains(point) || state.m_60713_(OPEN_BOX.get())) {
                 message(player, "Коробка уже обыскана.");
-            } else if (level.m_7731_(pos, OPEN_BOX.get().m_49966_(), 3)) {
+            } else if (level.m_7731_(pos, boxState(state, true), 3)) {
                 boxes.add(point);
                 unopened.remove(pos);
-                search(player, level, elapsed);
+                var round = Lockdown.round(player);
+                var original = round.arena.original(pos);
+                var map = MapLayout.get(level);
+                var loot = map.boxLoot.get(original);
+                if (loot == null) search(player, level, elapsed);
+                else {
+                    if (!loot.refill() && !round.practice) {
+                        map.boxLoot.put(original, loot.spent(true));
+                        map.m_77762_();
+                    }
+                    var found = new java.util.ArrayList<String>();
+                    if (!loot.stack().m_41619_() && level.m_213780_().m_188503_(100) < loot.chance()) {
+                        giveCard(player, level, loot.stack().m_41777_(), found);
+                    }
+                    message(player, found.isEmpty() ? "Коробка пуста." : "Найдено · " + String.join(" · ", found));
+                }
             }
         } else if (!rules.standard()) {
             message(player, "Объект доступен в стандартном режиме.");

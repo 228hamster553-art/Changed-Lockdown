@@ -48,6 +48,14 @@ final class FloorLootSpawns extends SavedData {
         return tag;
     }
 
+    void transform(ServerLevel level, MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> rotate, boolean copy) {
+        var old = new java.util.ArrayList<>(points.keySet());
+        MapTransform.move(points, box, rotate, copy);
+        if (!copy) for (var pos : old) if (box.contains(pos)) refresh(level, pos, ItemStack.f_41583_, false);
+        points.forEach((pos, stack) -> refresh(level, pos, stack, true));
+        m_77762_();
+    }
+
     boolean add(ServerLevel level, BlockPos position, ItemStack stack) {
         if (stack.m_41619_() || legacyRandomPoints.contains(position) || !hasSpace(level, position)) return false;
         points.put(position.m_7949_(), stack.m_41777_());

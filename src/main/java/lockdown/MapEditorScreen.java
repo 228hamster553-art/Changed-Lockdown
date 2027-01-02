@@ -20,11 +20,14 @@ import net.minecraftforge.fml.common.Mod;
 final class MapEditorScreen extends Screen {
     private static CompoundTag view = new CompoundTag();
     private static int selectedTab;
-    private static final String[] TABS = {"Границы", "Зоны", "Связи", "Объекты", "Проверка"};
+    private static final String[] TABS = {"Зоны", "Двери", "Лут", "Объекты", "Точки", "Проверка"};
     private record Row(String label, boolean selected, Runnable click) {}
     private final List<Row> rows = new ArrayList<>();
     private int x, y, width, height, scroll, visible, corner = 1, action, role;
     private String name = "", floor = "", color = "76B9E6", label = "", minutes = "15", generators = "8";
+    private String count = "1", chance = "100";
+    private boolean refill = true;
+    private CompoundTag lastContents;
     private int lastZone = Integer.MIN_VALUE;
     private long lastSource = Long.MIN_VALUE;
     private long lastExit = Long.MIN_VALUE;
@@ -38,13 +41,21 @@ final class MapEditorScreen extends Screen {
             if (client.f_91080_ instanceof MapEditorScreen) client.m_91152_(null);
         } else if (state.m_128471_("Open")) {
             if (client.f_91080_ instanceof MapEditorScreen screen) screen.m_7856_();
-            else client.m_91152_(new MapEditorScreen());
+            else {
+                String type = state.m_128461_("SelectedType");
+                if (type.equals("Door")) selectedTab = 1;
+                if (type.equals("Box")) selectedTab = 2;
+                if (state.m_128451_("Tool") == MapLayout.LinkKind.EXIT.ordinal()) selectedTab = 3;
+                client.m_91152_(new MapEditorScreen());
+            }
         }
     }
 
     static void clear() { view = new CompoundTag(); }
 
     static void request() { send(MapEditor.Action.OPEN, ""); }
+
+    static int angle() { return view.m_128451_("Angle"); }
 
     private static void send(MapEditor.Action action, String value) {
         HealthSync.request(LobbyProtocol.Action.MAP_EDITOR, action.ordinal(), value);
@@ -71,21 +82,31 @@ final class MapEditorScreen extends Screen {
                 TABS.length, TABS.length + 1);
         int top = y + 22;
         switch (selectedTab) {
-            case 0 -> boundaries();
-            case 1 -> { zones(top); top += 22; }
-            case 2 -> { links(top); top += 22; }
-            case 3 -> { objects(top); top += 44; }
+            case 0 -> { zones(top); boundaries(); top += 22; }
+            case 1 -> doors();
+            case 2 -> { loot(top); top += 20; }
+            case 3 -> { objects(top); links(top + 42); top += 64; }
+            case 4 -> points();
             default -> validation();
         }
-        int bottom = y + height - 23;
+        int bottom = y + height - 42;
+        var recent = view.m_128465_("Recent");
+        for (int i = Math.min(3, recent.length) - 1; i >= 0; i--) {
+            var last = MapTools.Tool.values()[recent[i]];
+            rows.add(0, new Row("Недавний · " + last.label, true, () -> tool(last)));
+        }
+        if (top + 18 > bottom) bottom = top + 18;
         visible = Math.max(1, (bottom - top) / 18);
         scroll = Math.max(0, Math.min(scroll, rows.size() - visible));
         for (int i = 0; i < visible && i + scroll < rows.size(); i++) {
             Row row = rows.get(i + scroll);
             button(x + 7, top + i * 18, width - 14, row.label(), row.selected(), row.click());
         }
-        button(x + 6, bottom + 2, width - 12, MenuFrame.label("lockdown.menu.undo").getString(),
-                false, () -> send(MapEditor.Action.UNDO, ""));
+        int half = (width - 16) / 2;
+        button(x + 6, bottom + 2, half, "Отменить", false, () -> send(MapEditor.Action.UNDO, ""));
+        button(x + half + 10, bottom + 2, half, "Повторить", false, () -> send(MapEditor.Action.REDO, ""));
+        button(x + 6, bottom + 22, width - 12, "Тестировать отсюда · " + Lockdown.Role.values()[role].label,
+                false, () -> leave(MapEditor.Action.TEST_HERE, Integer.toString(role)));
     }
 
     private void boundaries() {
@@ -93,6 +114,11 @@ final class MapEditorScreen extends Screen {
         if (view.m_128441_("First") && view.m_128441_("Second")) {
             row("Угол 1 · " + coords(MapLayout.pos(view, "First")), () -> { corner = 1; m_7856_(); });
             row("Угол 2 · " + coords(MapLayout.pos(view, "Second")), () -> { corner = 2; m_7856_(); });
+            for (String[] op : new String[][] {
+                    {"Переместить к ногам", "move"}, {"Копировать к ногам", "copy"},
+                    {"Копировать со связями дверей", "copy_links"}, {"Повернуть на 90°", "rotate"},
+                    {"Отразить по X", "mirror"}})
+                row(op[0], () -> send(MapEditor.Action.TRANSFORM, op[1]));
             for (var axis : List.of("X", "Y", "Z")) {
                 for (int delta : new int[]{-1, 1}) {
                     String vector = switch (axis) {
@@ -145,6 +171,62 @@ final class MapEditorScreen extends Screen {
 
     private String zoneText() { return name + "|" + floor + "|" + color; }
 
+    private void tool(MapTools.Tool tool) {
+        if (tool == MapTools.Tool.VENT) {
+            f_96541_.m_91152_(new VentConfigScreen(f_96541_.f_91074_.m_21205_()));
+        } else leave(MapEditor.Action.PICK_TOOL, Integer.toString(tool.ordinal()));
+    }
+
+    private void tools(MapTools.Tool... choices) {
+        for (var choice : choices) row(choice.label, () -> tool(choice));
+    }
+
+    private void doors() {
+        tools(MapTools.Tool.DOOR_SMALL, MapTools.Tool.DOOR, MapTools.Tool.READER, MapTools.Tool.ACCESS);
+        row("Привязать кейпад или удалённый пульт", () ->
+                leave(MapEditor.Action.ARM, Integer.toString(MapLayout.LinkKind.READER.ordinal())));
+        row("Настроить дверь · ПКМ по блоку", () -> leave(MapEditor.Action.PICK_OBJECT, ""));
+        if (view.m_128461_("SelectedType").equals("Door")) {
+            row("Дверь · " + coords(MapLayout.pos(view, "Source")) + " · " + view.m_128461_("DoorMode"), () -> {});
+            for (String[] mode : new String[][] {{"Вручную", "0"}, {"По ключ-карте из второй руки", "1"},
+                    {"Приближение и редстоун", "2"}})
+                row(mode[0], () -> send(MapEditor.Action.DOOR_MODE, mode[1]));
+        }
+        targets();
+    }
+
+    private void loot(int top) {
+        tools(MapTools.Tool.BOX, MapTools.Tool.LOOT);
+        row("Угол новой коробки · " + (angle() * 45) + "°", MapEditor.Action.ANGLE);
+        row("Настроить коробку · ПКМ по блоку", () -> leave(MapEditor.Action.PICK_OBJECT, ""));
+        if (!view.m_128461_("SelectedType").equals("Box")) return;
+        var contents = view.m_128469_("Contents");
+        if (!contents.equals(lastContents)) {
+            lastContents = contents;
+            var saved = MapLayout.Loot.read(contents);
+            count = contents.m_128441_("Item") ? Integer.toString(saved.stack().m_41613_()) : "1";
+            chance = contents.m_128441_("Chance") ? Integer.toString(saved.chance()) : "100";
+            refill = !contents.m_128441_("Refill") || saved.refill();
+        }
+        int half = (width - 18) / 2;
+        field("Количество", x + 7, top, half, count, 2, v -> count = v);
+        field("Шанс, %", x + half + 11, top, half, chance, 3, v -> chance = v);
+        row("Пополнение в начале раунда · " + (refill ? "Да" : "Нет"), () -> { refill = !refill; m_7856_(); });
+        row("Повернуть выбранную коробку на 45°", MapEditor.Action.BOX_ROTATE);
+        row("Сохранить предмет из второй руки", () -> send(MapEditor.Action.BOX_LOOT, count + " " + chance + " " + (refill ? 1 : 0)));
+        row("Копировать содержимое на другие коробки", () -> leave(MapEditor.Action.COPY_LOOT, ""));
+    }
+
+    private void targets() {
+        var targets = view.m_128437_("Targets", 10);
+        for (int i = 0; i < targets.size(); i++) {
+            int index = i;
+            var entry = targets.m_128728_(i);
+            row("Убрать связь · " + coords(MapLayout.pos(entry, "Pos")),
+                    () -> send(MapEditor.Action.DELETE_LINK, Integer.toString(index)));
+        }
+    }
+
     private void links(int top) {
         if (view.m_128451_("Tool") == MapLayout.LinkKind.EXIT.ordinal() && view.m_128441_("Source")
                 && lastExit != view.m_128454_("Source")) {
@@ -154,18 +236,12 @@ final class MapEditorScreen extends Screen {
         }
         field("Минута", x + 7, top, (width - 18) / 2, minutes, 2, v -> minutes = v);
         field("Генераторы", x + width / 2 + 2, top, (width - 18) / 2, generators, 2, v -> generators = v);
-        var targets = view.m_128437_("Targets", 10);
         if (view.m_128441_("Source")) {
             row("Объект · " + coords(MapLayout.pos(view, "Source")), () -> {});
             if (view.m_128451_("Tool") == MapLayout.LinkKind.EXIT.ordinal()) {
                 row("Применить условия к выходу", () -> send(MapEditor.Action.EXIT_RULE, minutes + " " + generators));
             }
-            for (int i = 0; i < targets.size(); i++) {
-                int index = i;
-                var entry = targets.m_128728_(i);
-                row("Убрать связь · " + coords(MapLayout.pos(entry, "Pos")),
-                        () -> send(MapEditor.Action.DELETE_LINK, Integer.toString(index)));
-            }
+            targets();
         }
         for (var target : MapLayout.LinkKind.values()) {
             if (target == MapLayout.LinkKind.OBJECT) continue;
@@ -196,7 +272,14 @@ final class MapEditorScreen extends Screen {
                     () -> send(MapEditor.Action.CONFIGURE, InteractiveLobby.ACTIONS.get(action) + "|" + role + "|" + label));
             row("Убрать действие объекта", MapEditor.Action.REMOVE_OBJECT);
         }
+        tools(MapTools.Tool.GENERATOR, MapTools.Tool.PUMP, MapTools.Tool.PANEL, MapTools.Tool.VENT_PLACE,
+                MapTools.Tool.VENT, MapTools.Tool.CARGO, MapTools.Tool.EMERGENCY, MapTools.Tool.MICROPHONE, MapTools.Tool.SPEAKER);
         row("Выбрать блок или NPC", () -> leave(MapEditor.Action.ARM, Integer.toString(MapLayout.LinkKind.OBJECT.ordinal())));
+    }
+
+    private void points() {
+        tools(MapTools.Tool.SURVIVOR, MapTools.Tool.HUNTER, MapTools.Tool.LOBBY, MapTools.Tool.EXIT_WIDE,
+                MapTools.Tool.GATE, MapTools.Tool.DECON, MapTools.Tool.RUPTURE);
         row("Сохранить вход лобби здесь", MapEditor.Action.LOBBY_ENTRY);
         row("Сохранить вход полигона здесь", MapEditor.Action.TRAINING_ENTRY);
         row("Сохранить возврат с полигона здесь", MapEditor.Action.TRAINING_RETURN);
@@ -205,8 +288,7 @@ final class MapEditorScreen extends Screen {
         row("Убрать манекен / ловушку здесь", MapEditor.Action.REMOVE_TRAINING_POINT);
         row("Добавить спавн инфекции здесь", MapEditor.Action.INFECTION);
         row("Убрать спавн инфекции здесь", MapEditor.Action.CLEAR_INFECTION);
-        row("Блоки, спавны, выходы, лут и люки", () ->
-                f_96541_.m_91152_(new MapToolScreen(MapTools.selected(f_96541_.f_91074_.m_21205_()))));
+        tools(MapTools.Tool.REMOVE_SURVIVOR, MapTools.Tool.REMOVE_HUNTER, MapTools.Tool.REMOVE_EXIT, MapTools.Tool.MARKERS);
     }
 
     private String actionLabel() {
@@ -227,7 +309,7 @@ final class MapEditorScreen extends Screen {
             role = (role + 1) % Lockdown.Role.values().length;
             m_7856_();
         });
-        row("Пробный раунд · " + Lockdown.Role.values()[role].label,
+        row("Пробный раунд со спавна · " + Lockdown.Role.values()[role].label,
                 () -> leave(MapEditor.Action.TRIAL, Integer.toString(role)));
         row("Экспортировать карту", MapEditor.Action.EXPORT);
         var issues = view.m_128437_("Issues", 10);
@@ -313,8 +395,58 @@ final class MapEditorScreen extends Screen {
         if (view.m_128441_("First") && view.m_128441_("Second")) {
             outline(pose, consumer, MapLayout.Box.between(MapLayout.pos(view, "First"), MapLayout.pos(view, "Second")), 0xffffff, .95f);
         }
+        var client = Minecraft.m_91087_();
+        if (view.m_128441_("Source")) {
+            var a = MapLayout.pos(view, "Source");
+            var list = view.m_128437_("Targets", 10);
+            for (int i = 0; i < list.size(); i++) {
+                var b = MapLayout.pos(list.m_128728_(i), "Pos");
+                line(pose, consumer, a, b);
+            }
+        }
+        if (client.f_91080_ == null && client.f_91074_ != null
+                && client.f_91077_ instanceof net.minecraft.world.phys.BlockHitResult hit
+                && hit.m_6662_() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                && hit.m_82434_() == net.minecraft.core.Direction.UP) {
+            var tool = MapTools.selected(client.f_91074_.m_21205_());
+            var at = hit.m_82425_().m_7494_();
+            if (tool == MapTools.Tool.DOOR_SMALL) {
+                var facing = client.f_91074_.m_6350_().m_122424_();
+                var right = AccessControl.smallDoorRight(at, facing);
+                var other = at.m_121945_(right);
+                outline(pose, consumer, MapLayout.Box.between(at, other.m_7494_()), 0xeeeeee, .95f);
+                var leftPocket = at.m_121945_(right.m_122424_());
+                var rightPocket = other.m_121945_(right);
+                for (var pocket : List.of(leftPocket, rightPocket)) {
+                    var color = client.f_91073_.m_8055_(pocket).m_60795_()
+                            && client.f_91073_.m_8055_(pocket.m_7494_()).m_60795_() ? 0x62e4ae : 0xec6f69;
+                    outline(pose, consumer, MapLayout.Box.between(pocket, pocket.m_7494_()), color, .75f);
+                }
+                line(pose, consumer, at, leftPocket);
+                line(pose, consumer, other, rightPocket);
+            } else if (tool == MapTools.Tool.BOX && !client.f_91074_.m_20161_() && client.f_91073_.m_8055_(at).m_60795_()) {
+                pose.m_85836_();
+                pose.m_85837_(at.m_123341_(), at.m_123342_(), at.m_123343_());
+                client.m_91289_().m_110912_(StandardObjectives.BOX.get().m_49966_().m_61124_(StandardObjectives.ANGLE, angle()),
+                        pose, buffers, 0xf000f0, net.minecraft.client.renderer.texture.OverlayTexture.f_118083_);
+                pose.m_85849_();
+            }
+        }
         pose.m_85849_();
-        buffers.m_109912_(lines);
+        buffers.m_109911_();
+    }
+
+    private static void line(com.mojang.blaze3d.vertex.PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer out,
+                             BlockPos a, BlockPos b) {
+        var entry = pose.m_85850_();
+        var direction = new org.joml.Vector3f(b.m_123341_() - a.m_123341_(), b.m_123342_() - a.m_123342_(),
+                b.m_123343_() - a.m_123343_());
+        if (direction.lengthSquared() == 0) return;
+        direction.normalize();
+        for (var pos : List.of(a, b)) {
+            out.m_252986_(entry.m_252922_(), pos.m_123341_() + .5f, pos.m_123342_() + .5f, pos.m_123343_() + .5f)
+                    .m_85950_(.35f, .85f, 1f, 1f).m_252939_(entry.m_252943_(), direction.x, direction.y, direction.z).m_5752_();
+        }
     }
 
     private static void outline(com.mojang.blaze3d.vertex.PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer out,

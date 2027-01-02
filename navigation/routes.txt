@@ -75,8 +75,12 @@
 Общий магазин|LobbyScreen.shopTabs LobbyExtras.shop SharedShop.buy DirectoryHttp.request PlayerProgress.receive
 Панель владельца|LobbyScreen.buildNavigation AdminPanel.refresh AdminPanel.preview AdminPanel.commit
 Модовые сохранения|WorldStats.connect PlayerProgress.receive ShopProof.issue WorldStats.confirm ShopProof.redeem WorldStats.openSharedRound WorldStats.finishSharedRound WorldStats.flushSharedRounds
-Бег|RunClient.held RunClient.steer Stamina.update Stamina.runningCost RunAnimation.apply
+Бег|RunClient.held RunClient.steer Stamina.update Stamina.runningCost
 Оформление Minecraft|LobbyClient.openVoiceMenu LobbyPane.route LobbyPane.draw VanillaSettingsScreen.route VanillaSettingsScreen.m_88315_ ScreenTheme.background ScreenTheme.widget SettingsScissorMixin.lockdown$left
 
 
 Публикация через e4mc|OnlineScreen.host HostWorld.open HostWorld.prepare HostWorld.tick Lockdown.lobbyRequest OnlineHost.listen OnlineTunnel.start OnlineTunnel.assigned OnlineTunnel.address OnlineTunnel.ping OnlineHost.tick OnlineHost.close OnlineTunnel.stop
+
+
+Перенос участка|MapEditorScreen.boundaries MapEditor.handle MapTransform.apply AccessControl.transform
+Тестирование на месте|MapEditor.handle Lockdown.testFromHere Lockdown.startPractice Lockdown.returnToEditor

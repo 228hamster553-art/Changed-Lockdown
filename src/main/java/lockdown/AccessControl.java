@@ -2,6 +2,8 @@ package lockdown;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -73,6 +75,8 @@ final class AccessControl extends SavedData {
     private Map<BlockPos, Set<BlockPos>> readersByDoor;
     private final Map<BlockPos, Set<AccessZone>> requiredZones = new HashMap<>();
     private final Set<BlockPos> publicDoors = new LinkedHashSet<>();
+    enum DoorMode { MANUAL, CARD, REDSTONE }
+    private final Map<BlockPos, DoorMode> modes = new LinkedHashMap<>();
     private final Set<BlockPos> redstoneDoors = new LinkedHashSet<>();
     // Runtime positions include the arena offset. Never persist an unlock across rounds.
     private final Set<BlockPos> unlockedDoors = new LinkedHashSet<>();
@@ -110,6 +114,12 @@ final class AccessControl extends SavedData {
         }
         for (long position : tag.m_128467_("Caches")) legacyCaches.add(BlockPos.m_122022_(position));
         for (long position : tag.m_128467_("PublicDoors")) publicDoors.add(BlockPos.m_122022_(position));
+        var settings = tag.m_128437_("DoorModes", 10);
+        for (int i = 0; i < settings.size(); i++) {
+            var row = settings.m_128728_(i);
+            int mode = row.m_128451_("Mode");
+            if (mode >= 0 && mode < DoorMode.values().length) modes.put(MapLayout.pos(row, "Door"), DoorMode.values()[mode]);
+        }
         for (long position : tag.m_128467_("RedstoneDoors")) redstoneDoors.add(BlockPos.m_122022_(position));
     }
 
@@ -149,6 +159,14 @@ final class AccessControl extends SavedData {
         if (!publicDoors.isEmpty()) {
             tag.m_128388_("PublicDoors", publicDoors.stream().mapToLong(BlockPos::m_121878_).toArray());
         }
+        var settings = new ListTag();
+        modes.forEach((pos, mode) -> {
+            var row = new CompoundTag();
+            MapLayout.put(row, "Door", pos);
+            row.m_128405_("Mode", mode.ordinal());
+            settings.add(row);
+        });
+        tag.m_128365_("DoorModes", settings);
         if (!redstoneDoors.isEmpty()) {
             tag.m_128388_("RedstoneDoors", redstoneDoors.stream().mapToLong(BlockPos::m_121878_).toArray());
         }
@@ -261,6 +279,75 @@ final class AccessControl extends SavedData {
             if (points.add(level, position.m_121945_(side), card)) return true;
         }
         return false;
+    }
+
+    static Direction smallDoorRight(BlockPos anchor, Direction facing) {
+        return QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, QuarterSection.BOTTOM_RIGHT)
+                .equals(anchor.m_121945_(facing.m_122427_())) ? facing.m_122427_() : facing.m_122428_();
+    }
+
+    static boolean placeSmall(ServerLevel level, BlockPos anchor, Direction facing) {
+        Direction right = smallDoorRight(anchor, facing);
+        for (int x = -1; x <= 2; x++) for (int y = 0; y < 2; y++) {
+            BlockPos part = anchor.m_5484_(right, x).m_6630_(y);
+            if (!level.m_46805_(part) || !level.m_8055_(part).m_60795_()) return false;
+            BlockPos floor = part.m_7495_();
+            if (y == 0 && x >= 0 && x <= 1 && !level.m_8055_(floor).m_60783_(level, floor, Direction.UP)) return false;
+        }
+        BlockState state = ChangedBlocks.LAB_DOOR.get().m_49966_()
+                .m_61124_(HorizontalDirectionalBlock.f_54117_, facing).m_61124_(AbstractLabDoor.OPEN, false);
+        for (var section : QuarterSection.values()) {
+            var part = QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, section);
+            level.m_7731_(part, state.m_61124_(AbstractLabDoor.SECTION, section), 2);
+        }
+        get(level).mode(anchor, DoorMode.MANUAL, null);
+        return true;
+    }
+
+    DoorMode mode(BlockPos original) { return modes.get(original); }
+    Set<AccessZone> keys(BlockPos original) { return requiredZones.getOrDefault(original, Set.of()); }
+    Set<BlockPos> readers(BlockPos original) {
+        var result = new LinkedHashSet<BlockPos>();
+        readers.forEach((source, targets) -> { if (targets.contains(original)) result.add(source); });
+        return result;
+    }
+
+    void mode(BlockPos anchor, DoorMode mode, AccessZone zone) {
+        modes.put(anchor, mode);
+        if (mode == DoorMode.CARD) requiredZones.put(anchor, new LinkedHashSet<>(Set.of(zone)));
+        else requiredZones.remove(anchor);
+        unlockedDoors.remove(anchor);
+        m_77762_();
+    }
+
+    void checkDoors(ServerLevel level, List<MapLayout.Issue> problems, Set<AccessZone> available) {
+        requiredZones.forEach((door, keys) -> {
+            if (anchor(level.m_8055_(door), door) == null)
+                problems.add(new MapLayout.Issue(door, "Настроенная дверь отсутствует."));
+            else if (readers(door).isEmpty())
+                problems.add(new MapLayout.Issue(door, "Дверь с ключ-картой без кейпада."));
+            else if (keys.stream().noneMatch(available::contains))
+                problems.add(new MapLayout.Issue(door, "На карте нет подходящей ключ-карты."));
+        });
+    }
+
+    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point, boolean copy, boolean copyLinks) {
+        MapTransform.move(modes, box, point, copy);
+        MapTransform.move(requiredZones, box, point, copy);
+        var links = new LinkedHashMap<BlockPos, Set<BlockPos>>();
+        readers.forEach((reader, doors) -> {
+            for (var door : doors) {
+                var from = box.contains(reader) ? point.apply(reader) : reader;
+                var to = box.contains(door) ? point.apply(door) : door;
+                if (!copy || copyLinks && (!from.equals(reader) || !to.equals(door))) {
+                    links.computeIfAbsent(from, key -> new LinkedHashSet<>()).add(to);
+                }
+            }
+        });
+        if (!copy) readers.clear();
+        links.forEach((reader, doors) -> readers.computeIfAbsent(reader, key -> new LinkedHashSet<>()).addAll(doors));
+        readersByDoor = null;
+        m_77762_();
     }
 
     static boolean placeDoor(ServerLevel level, BlockPos center, Direction facing) {
@@ -414,7 +501,8 @@ final class AccessControl extends SavedData {
     Set<BlockPos> linkedDoors(BlockPos reader) { return Set.copyOf(readers.getOrDefault(reader, Set.of())); }
 
     private boolean publicDoor(BlockPos originalDoor) {
-        return publicDoors.contains(originalDoor) && !requiredZones.containsKey(originalDoor);
+        DoorMode mode = modes.get(originalDoor);
+        return mode == DoorMode.MANUAL || mode == null && publicDoors.contains(originalDoor) && !requiredZones.containsKey(originalDoor);
     }
 
     boolean publicReader(ArenaInstance arena, BlockPos reader) {
@@ -427,7 +515,9 @@ final class AccessControl extends SavedData {
     }
 
     boolean redstoneDoor(ServerLevel level, BlockPos anchor) {
-        return redstoneDoors.contains(Lockdown.arena(level, anchor).original(anchor));
+        BlockPos original = Lockdown.arena(level, anchor).original(anchor);
+        DoorMode mode = modes.get(original);
+        return mode == null ? redstoneDoors.contains(original) : mode == DoorMode.REDSTONE;
     }
 
     static boolean redstonePowered(ServerLevel level, BlockPos anchor) {
@@ -455,6 +545,8 @@ final class AccessControl extends SavedData {
         BlockPos anchor = anchor(level.m_8055_(part), part);
         if (anchor == null) return false;
         var arena = Lockdown.arena(level, anchor);
+        var mode = modes.get(arena.original(anchor));
+        if (mode != null) return mode == DoorMode.CARD;
         if (readersByDoor == null) {
             readersByDoor = new HashMap<>();
             readers.forEach((reader, doors) -> doors.forEach(door ->
@@ -469,6 +561,7 @@ final class AccessControl extends SavedData {
             AccessControl access = get(level);
             Set<BlockPos> doors = new LinkedHashSet<>();
             access.readers.values().forEach(doors::addAll);
+            doors.addAll(access.modes.keySet());
             for (BlockPos door : doors) {
                 BlockPos anchor = arena.at(door);
                 access.unlockedDoors.remove(anchor);
@@ -605,6 +698,7 @@ final class AccessControl extends SavedData {
                             alreadyUnlocked++;
                             continue;
                         }
+                        if (access.modes.get(door) == DoorMode.REDSTONE) continue;
                         boolean publicDoor = access.publicDoor(door);
                         if (publicDoor ? !canUsePublic : !canUseCard || !hasCard) continue;
                         Set<AccessZone> keys = access.requiredZones.getOrDefault(door, Set.of());

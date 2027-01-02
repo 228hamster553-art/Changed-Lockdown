@@ -38,7 +38,7 @@ abstract class ReaderDoorSensorMixin {
             }
             return;
         }
-        if (Lockdown.publicKeypadDoor(level, position)) {
+        if (Lockdown.publicKeypadDoor(level, position) && !Lockdown.configuredDoor(server, position)) {
             sensor.lockdown$closeWhenClear(level, position, state, door);
         }
     }

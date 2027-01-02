@@ -27,7 +27,7 @@ class ExportRigs {
             new Rig("conduit-tiger", "changed:form_latex_tiger_shark", CHANGED + "LatexTigerSharkModel", "latex_tiger_shark.png"),
             new Rig("conduit-eel", "changed:form_latex_eel", CHANGED + "LatexEelModel", "latex_eel.png"),
             new Rig("luminar-base", "changed_addon:form_luminara_crystal_being/male", ADDON + "MaleLuminaraCrystalBeingModel", "luminara_crystal_being_male/base.png"),
-            new Rig("luminar-female", "changed_addon:form_luminara_crystal_being/female", ADDON + "FemaleLuminaraCrystalBeingModel", "feluminara_crystal_being_male/base.png"),
+            new Rig("luminar-female", "changed_addon:form_luminara_crystal_being/female", ADDON + "FemaleLuminaraCrystalBeingModel", "luminara_crystal_being_female/base.png"),
             new Rig("luminar-wolf", "changed:form_crystal_wolf_horned", CHANGED + "LatexCrystalWolfHornedModel", "crystal_wolf_horned.png"),
             new Rig("ghost-base", "changed:form_latex_snow_leopard/male", CHANGED + "LatexSnowLeopardMaleModel", "latex_snow_leopard_male.png"),
             new Rig("ghost-female", "changed:form_latex_snow_leopard/female", CHANGED + "LatexSnowLeopardFemaleModel", "latex_snow_leopard_female.png"),

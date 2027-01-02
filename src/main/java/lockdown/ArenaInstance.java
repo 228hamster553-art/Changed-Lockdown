@@ -43,7 +43,7 @@ final class ArenaInstance {
             if (state.m_60795_()) continue;
             var target = source.m_7918_(offset, 0, 0);
             if (!level.m_6857_().m_61937_(target) || !level.m_8055_(target).m_60795_()) return null;
-            if (state.m_60713_(StandardObjectives.OPEN_BOX.get())) state = StandardObjectives.BOX.get().m_49966_();
+            if (state.m_60713_(StandardObjectives.OPEN_BOX.get())) state = StandardObjectives.boxState(state, false);
             if (state.m_60713_(ChangedBlocks.GENERATOR.get())) state = state.m_61124_(Generator.POWERED, false);
             var entity = level.m_7702_(source);
             parts.add(new Part(target, state, entity == null ? null : entity.m_187480_()));

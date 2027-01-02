@@ -69,6 +69,25 @@ final class ArenaSetup extends SavedData {
         }
     }
 
+    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point,
+                   boolean copy, boolean rotate, boolean mirror) {
+        MapTransform.transformPoints(survivors, box, point, copy, rotate, mirror);
+        MapTransform.transformPoints(hunters, box, point, copy, rotate, mirror);
+        int count = exits.size();
+        for (int i = 0; i < count; i++) {
+            var exit = exits.get(i);
+            var next = MapTransform.transformPoint(exit.point(), box, point, rotate, mirror);
+            if (next.equals(exit.point())) continue;
+            var moved = new ExitSite(next, exit.radius(), exit.kind());
+            if (copy) exits.add(moved); else exits.set(i, moved);
+        }
+        if (!copy) {
+            lobby = MapTransform.transformPoint(lobby, box, point, rotate, mirror);
+            infectionSpawn = MapTransform.transformPoint(infectionSpawn, box, point, rotate, mirror);
+        }
+        m_77762_();
+    }
+
     private static ListTag writeSpawns(List<Point> points) {
         var list = new ListTag();
         for (Point point : points) list.add(point.write());

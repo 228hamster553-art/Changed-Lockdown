@@ -75,6 +75,23 @@ final class MapLayout extends SavedData {
     final Map<BlockPos, Interactive> interactions = new LinkedHashMap<>();
     final Map<UUID, Interactive> npcs = new LinkedHashMap<>();
     final Map<BlockPos, List<Link>> links = new LinkedHashMap<>();
+    record Loot(net.minecraft.world.item.ItemStack stack, int chance, boolean refill, boolean spent) {
+        Loot spent(boolean value) { return new Loot(stack, chance, refill, value); }
+        CompoundTag write() {
+            var tag = new CompoundTag();
+            tag.m_128365_("Item", stack.m_41739_(new CompoundTag()));
+            tag.m_128405_("Chance", chance);
+            tag.m_128379_("Refill", refill);
+            tag.m_128379_("Spent", spent);
+            return tag;
+        }
+        static Loot read(CompoundTag tag) {
+            return new Loot(net.minecraft.world.item.ItemStack.m_41712_(tag.m_128469_("Item")),
+                    tag.m_128451_("Chance"), tag.m_128471_("Refill"), tag.m_128471_("Spent"));
+        }
+    }
+
+    final Map<BlockPos, Loot> boxLoot = new LinkedHashMap<>();
     final Map<BlockPos, ExitRule> exitRules = new LinkedHashMap<>();
     final Map<String, Box> emergencies = new LinkedHashMap<>();
 
@@ -123,6 +140,12 @@ final class MapLayout extends SavedData {
             var entry = savedLinks.m_128728_(i);
             links.computeIfAbsent(pos(entry, "Source"), ignored -> new ArrayList<>())
                     .add(new Link(entry.m_128461_("Kind"), pos(entry, "Target")));
+        }
+        boxLoot.clear();
+        var boxes = tag.m_128437_("BoxLoot", 10);
+        for (int i = 0; i < boxes.size(); i++) {
+            var row = boxes.m_128728_(i);
+            boxLoot.put(pos(row, "Pos"), Loot.read(row));
         }
         exitRules.clear();
         var rules = tag.m_128437_("ExitRules", 10);
@@ -182,6 +205,13 @@ final class MapLayout extends SavedData {
             savedLinks.add(entry);
         }));
         tag.m_128365_("Links", savedLinks);
+        var loot = new ListTag();
+        boxLoot.forEach((position, contents) -> {
+            var row = contents.write();
+            put(row, "Pos", position);
+            loot.add(row);
+        });
+        tag.m_128365_("BoxLoot", loot);
         var rules = new ListTag();
         exitRules.forEach((pos, rule) -> {
             var entry = new CompoundTag();

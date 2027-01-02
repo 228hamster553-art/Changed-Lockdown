@@ -1,1 +1,34 @@
-{"variants":{"":{"model":"changed:block/cardboard_box_small"}}}
+{
+  "variants": {
+    "angle=0": {
+      "model": "changed:block/cardboard_box_small"
+    },
+    "angle=1": {
+      "model": "changed:block/cardboard_box_small45"
+    },
+    "angle=2": {
+      "model": "changed:block/cardboard_box_small",
+      "y": 90
+    },
+    "angle=3": {
+      "model": "changed:block/cardboard_box_small45",
+      "y": 90
+    },
+    "angle=4": {
+      "model": "changed:block/cardboard_box_small",
+      "y": 180
+    },
+    "angle=5": {
+      "model": "changed:block/cardboard_box_small45",
+      "y": 180
+    },
+    "angle=6": {
+      "model": "changed:block/cardboard_box_small",
+      "y": 270
+    },
+    "angle=7": {
+      "model": "changed:block/cardboard_box_small45",
+      "y": 270
+    }
+  }
+}

@@ -349,6 +349,8 @@ public final class Lockdown {
         RoundRules rules = RoundRules.FREE;
         boolean practice;
         boolean draftTrial;
+        ArenaSetup.Point testPoint;
+        EditorSession testEditor, testInventory;
         MapLayout.Box practiceBounds;
         ServerPlayer practiceTarget;
         final Map<UUID, ServerPlayer> practiceTargets = new HashMap<>();
@@ -641,7 +643,15 @@ public final class Lockdown {
     }
 
     public static boolean readerControlsDoor(net.minecraft.world.level.Level level, BlockPos position) {
-        return level instanceof ServerLevel serverLevel && AccessControl.get(serverLevel).isLockedDoor(serverLevel, position);
+        if (!(level instanceof ServerLevel server)) return false;
+        var anchor = AccessControl.anchor(level.m_8055_(position), position);
+        return anchor != null && (AccessControl.get(server).mode(arena(server, anchor).original(anchor)) != null
+                || AccessControl.get(server).isLockedDoor(server, position));
+    }
+
+    public static boolean configuredDoor(ServerLevel level, BlockPos position) {
+        var anchor = AccessControl.anchor(level.m_8055_(position), position);
+        return anchor != null && AccessControl.get(level).mode(arena(level, anchor).original(anchor)) != null;
     }
 
     public static boolean publicKeypadDoor(net.minecraft.world.level.Level level, BlockPos position) {
@@ -655,7 +665,7 @@ public final class Lockdown {
     public static boolean canTriggerRedstoneDoor(ServerLevel level, BlockPos anchor, ServerPlayer player) {
         var round = round(player);
         return round.arena == arena(level, anchor) && round.facility.doorPowered(anchor)
-                && AccessControl.get(level).unlocked(anchor);
+                && (!AccessControl.get(level).isLockedDoor(level, anchor) || AccessControl.get(level).unlocked(anchor));
     }
 
     public static boolean redstoneDoorPowered(ServerLevel level, BlockPos anchor) {
@@ -1175,6 +1185,32 @@ public final class Lockdown {
         return 1;
     }
 
+    static void testFromHere(ServerPlayer player, int value) {
+        if (!MapEditor.allowed(player) || phase(player.m_20194_()) != Phase.LOBBY) return;
+        var server = player.m_20194_();
+        var editor = round(player).editors.remove(player.m_20148_());
+        if (editor == null) return;
+        var point = ArenaSetup.Point.at(player);
+        var inventory = player.m_150109_();
+        var stacks = new ArrayList<ItemStack>();
+        for (int i = 0; i < inventory.m_6643_(); i++) stacks.add(inventory.m_8020_(i).m_41777_());
+        var testInventory = new EditorSession(GameType.CREATIVE, point, stacks, inventory.f_35977_);
+        editor.restore(player);
+        player.m_143403_(editor.mode());
+        MapEditor.suspend(player);
+        startPractice(player, Role.values()[value], true, point, editor, testInventory);
+    }
+
+    private static void returnToEditor(ServerPlayer player, ArenaSetup.Point point, EditorSession editor, EditorSession tools) {
+        var server = player.m_20194_();
+        games(server).common.editors.put(player.m_20148_(), editor);
+        player.m_143403_(GameType.CREATIVE);
+        tools.restore(player);
+        point.teleport(player);
+        sendLobby(player, false, "");
+        MapEditor.reopen(player);
+    }
+
     static void draftTrial(ServerPlayer player, int value) {
         if (!MapEditor.allowed(player) || value < 0 || value >= Role.values().length) return;
         edit(player.m_20203_(), false);
@@ -1188,6 +1224,7 @@ public final class Lockdown {
             var role = current.roles.get(player.m_20148_());
             boolean draft = current.draftTrial;
             finish(server, current, "");
+            if (current.testEditor != null) return;
             if (value == -2 && role != null && player.m_6084_()) startPractice(player, role, draft);
             else {
                 var layout = MapLayout.get(server.m_129783_());
@@ -1202,6 +1239,10 @@ public final class Lockdown {
     }
 
     private static void startPractice(ServerPlayer player, Role role, boolean draft) {
+        startPractice(player, role, draft, null, null, null);
+    }
+
+    private static void startPractice(ServerPlayer player, Role role, boolean draft, ArenaSetup.Point test, EditorSession editor, EditorSession inventory) {
         var server = player.m_20194_();
         var current = round(player);
         var map = MapLayout.get(server.m_129783_());
@@ -1210,6 +1251,18 @@ public final class Lockdown {
         demo.practice = true;
         demo.draftTrial = draft;
         demo.practiceBounds = draft ? map.arena : map.training;
+        demo.testPoint = test;
+        demo.testEditor = editor;
+        demo.testInventory = inventory;
+        if (test != null) {
+            demo.rules = RoundRules.STANDARD;
+            var pos = test.block();
+            if (demo.practiceBounds == null || !demo.practiceBounds.contains(pos)) {
+                var level = server.m_129783_();
+                demo.practiceBounds = MapLayout.Box.between(pos.m_7918_(-16, Math.max(-6, level.m_141937_() - pos.m_123342_()), -16),
+                        pos.m_7918_(16, Math.min(7, level.m_151558_() - 1 - pos.m_123342_()), 16));
+            }
+        }
         if (demo.practiceBounds == null && current != games(server).common) {
             sendLobby(player, false, "Для отдельной тренировки настройте границы полигона.");
             return;
@@ -1219,7 +1272,8 @@ public final class Lockdown {
         if (start(player.m_20203_(), 10) == 0) {
             demo.roles.clear();
             games(server).prune();
-            sendLobby(player, false, "Для полигона нужна готовая арена.");
+            if (editor != null && !editing(player)) returnToEditor(player, test, editor, inventory);
+            else sendLobby(player, false, "Для полигона нужна готовая арена.");
         } else {
             HealthSync.mapPanel(player, "CLOSE", -1);
             sendLobby(player, false, "");
@@ -1365,7 +1419,8 @@ public final class Lockdown {
             player.m_6210_();
             boolean separateSpawn = role.hunter && role != Role.MIMIC;
             List<ArenaSetup.Point> points = separateSpawn ? hunterSpawns : survivorSpawns;
-            if (round.practice && !round.draftTrial && layout.trainingEntry != null) points = List.of(layout.trainingEntry);
+            if (round.testPoint != null) points = List.of(round.testPoint);
+            else if (round.practice && !round.draftTrial && layout.trainingEntry != null) points = List.of(layout.trainingEntry);
             if (points.isEmpty()) {
                 points = List.of(testMap ? TestArena.teamSpawn(player, separateSpawn) : ArenaSetup.Point.at(player));
             }
@@ -1599,10 +1654,13 @@ public final class Lockdown {
         round.cooldown.clear();
         round.phase = Phase.LOBBY;
         round.ticks = 0;
+        var testPlayer = round.testEditor == null ? null : round.roles.keySet().stream().map(id -> find(server, id))
+                .filter(p -> p != null && p.m_6084_()).findFirst().orElse(null);
         round.roles.clear();
         round.modifiers.clear();
         syncProfiles(server, round);
-        round.room.sync(server, true, reason);
+        round.room.sync(server, testPlayer == null, reason);
+        if (testPlayer != null) returnToEditor(testPlayer, round.testPoint, round.testEditor, round.testInventory);
     }
     static boolean active(Round r,UUID id){return r.roles.containsKey(id)&&!r.eliminated.contains(id)&&!r.escaped.contains(id);}
 
@@ -3709,6 +3767,19 @@ public final class Lockdown {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             if (event.getHand() == InteractionHand.MAIN_HAND) tell(player, "Электродверь недоступна.");
+            return;
+        }
+        if (!editing(player) && door != null
+                && access.mode(arena(level, door).original(door)) != null) {
+            var mode = access.mode(arena(level, door).original(door));
+            if (event.getHand() == InteractionHand.MAIN_HAND && mode == AccessControl.DoorMode.MANUAL) {
+                var openable = (net.ltxprogrammer.changed.block.entity.OpenableDoor)state.m_60734_();
+                AccessControl.setDoor(level, door, !openable.isOpen(state, level, event.getPos()));
+            } else if (event.getHand() == InteractionHand.MAIN_HAND && mode == AccessControl.DoorMode.CARD) {
+                tell(player, "Откройте дверь через кейпад.");
+            }
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
             return;
         }
         if (editing(player)) {

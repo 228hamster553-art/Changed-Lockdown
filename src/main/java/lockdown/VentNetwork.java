@@ -32,6 +32,11 @@ public final class VentNetwork extends SavedData {
 
     private VentNetwork() {}
 
+    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point, boolean copy) {
+        MapTransform.move(labels, box, point, copy);
+        m_77762_();
+    }
+
     VentNetwork(CompoundTag tag) {
         // The old layout stored custom solid blocks rather than labels on Changed hatches.
         if (!tag.m_128471_("NativeDucts")) return;
