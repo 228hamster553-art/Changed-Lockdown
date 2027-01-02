@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { WebSocket, createWebSocketStream } from 'ws';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
@@ -217,4 +219,72 @@ test('relay, invitation, expanding rating search and authoritative results', { t
     await change('maintenance', 'service', { enabled: true });
     assert.equal((await ok(1, search)).maintenance, true);
 
+});
+
+test('WebSocket relay keeps serving plain HTTP requests with an h2c upgrade header', { timeout: 10000 }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'lockdown-websocket-'));
+    const apiPort = await port();
+    const setup = join(dir, 'config.json');
+    const address = 'http://127.0.0.1:' + apiPort;
+    const tokens = ['host'.repeat(12), 'guest'.repeat(12)];
+    await writeFile(setup, JSON.stringify({
+        state: join(dir, 'rating.json'),
+        players: [{ name: 'Host', token: tokens[0] }, { name: 'Guest', token: tokens[1] }],
+        relay: { websocket: true },
+    }));
+    const child = spawn(process.execPath, [fileURLToPath(new URL('server-directory.mjs', import.meta.url))],
+        { env: { ...process.env, LOCKDOWN_REGISTRY: '', LOCKDOWN_ONLINE: setup, PORT: String(apiPort) }, stdio: 'inherit' });
+    t.after(() => child.kill());
+    const post = async (player, body) => {
+        const response = await fetch(address + '/v2/online', {
+            method: 'POST', headers: { authorization: 'Bearer ' + tokens[player], 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    for (let tries = 0; ; tries++) {
+        try { await post(0, { op: 'catalog' }); break; }
+        catch (error) { if (tries === 30) throw error; await delay(50); }
+    }
+
+    const result = await new Promise((resolve, reject) => {
+        const body = JSON.stringify({ op: 'search', mode: 'STANDARD', ranked: false, compat: 'test' });
+        const req = httpRequest(address + '/v2/online', { method: 'POST', headers: {
+            authorization: 'Bearer ' + tokens[1],
+            'content-type': 'application/json',
+            'content-length': Buffer.byteLength(body),
+            connection: 'Upgrade, HTTP2-Settings',
+            upgrade: 'h2c',
+            'http2-settings': 'AAMAAABk',
+        }}, async res => {
+            try {
+                let text = '';
+                for await (const chunk of res) text += chunk;
+                resolve([res.statusCode, JSON.parse(text)]);
+            } catch (error) { reject(error); }
+        });
+        req.once('error', reject);
+        req.end(body);
+    });
+    assert.deepEqual(result, [200, { waiting: true }]);
+
+    const heartbeat = { op: 'host', local: 1, public: false, ranked: false, mode: 'STANDARD',
+        compat: 'test', version: 'test', status: 'LOBBY', capacity: 6, members: ['host'], watchable: true };
+    const { code } = await post(0, heartbeat);
+    const guest = await post(1, { op: 'join', code, compat: 'test' });
+    const host = (await post(0, heartbeat)).incoming[0];
+    const open = ticket => {
+        const client = new WebSocket('ws://127.0.0.1:' + apiPort + '/v2/relay');
+        t.after(() => client.terminate());
+        const stream = createWebSocketStream(client);
+        stream.write(ticket + '\n');
+        return { stream, ready: once(stream, 'data') };
+    };
+    const a = open(host.ticket);
+    const b = open(guest.ticket);
+    for (const [packet] of await Promise.all([a.ready, b.ready])) assert.equal(packet.toString(), 'OK\n');
+    const message = once(b.stream, 'data');
+    a.stream.write('game traffic');
+    assert.equal((await message)[0].toString(), 'game traffic');
 });

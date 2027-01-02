@@ -64,7 +64,12 @@ async function heartbeat(req, res) {
     }
 }
 
-const server = createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
+const server = createServer({
+    headersTimeout: 5000,
+    requestTimeout: 10000,
+    // Java HttpClient advertises h2c on plain HTTP. Serve that request as HTTP/1.1.
+    shouldUpgradeCallback: req => req.url === '/v2/relay' && req.headers.upgrade?.toLowerCase() === 'websocket',
+}, async (req, res) => {
     const path = req.url.split('?', 1)[0];
     if (online && req.method === 'POST' && path === '/v2/online') return online(req, res, json);
     if (req.method === 'POST' && path === '/v1/heartbeat') return heartbeat(req, res);
