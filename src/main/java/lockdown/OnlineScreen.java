@@ -272,8 +272,14 @@ final class OnlineScreen {
         request.whenComplete((response, failure) -> Minecraft.m_91087_().execute(() -> {
             busy = false;
             if (Minecraft.m_91087_().f_91080_ != parent) return;
-            if (failure == null && response != null) success.accept(response);
-            else notice = "Общий сервис недоступен. Проверьте конфиг.";
+            if (failure == null && response != null) {
+                notice = "";
+                success.accept(response);
+            } else {
+                var cause = DirectoryHttp.cause(failure);
+                notice = cause instanceof DirectoryHttp.ServiceError || cause instanceof IllegalStateException
+                        ? cause.getMessage() : "Нет связи с сервисом. Проверьте, запущен ли ретранслятор.";
+            }
             parent.rebuildExtras();
         }));
     }

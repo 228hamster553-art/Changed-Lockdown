@@ -20,7 +20,15 @@ final class ServerDirectory {
         }
     }
 
+    private static volatile String discoveredUrl = "";
+    static void setDiscoveredUrl(String url) { discoveredUrl = url; }
+
     static String url() {
+        String explicit = configuredUrl();
+        return explicit.isEmpty() ? discoveredUrl : explicit;
+    }
+
+    static String configuredUrl() {
         var path = DirectoryHttp.file("directory-url.txt");
         String url = System.getProperty("lockdown.directory", "");
         try { if (url.isBlank() && Files.exists(path)) url = Files.readString(path).strip(); } catch (IOException ignored) {}

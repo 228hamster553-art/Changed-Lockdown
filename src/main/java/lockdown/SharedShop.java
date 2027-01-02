@@ -146,12 +146,13 @@ final class SharedShop {
         busy = true;
         next = System.nanoTime() + 10_000_000_000L;
         var client = Minecraft.m_91087_();
-        DirectoryHttp.request(DirectoryHttp.endpoint(ServerDirectory.url(), "/v2/online"), OnlineDirectory.token(), body, 256 * 1024)
-                .thenApply(raw -> DirectoryHttp.JSON.fromJson(raw, Profile.class))
+        OnlineDirectory.request(body, Profile.class)
                 .whenComplete((reply, failure) -> client.execute(() -> {
                     busy = false;
                     if (failure != null || reply == null || reply.owned == null || reply.music == null || reply.history == null) {
-                        status = "Магазин недоступен. Проверьте подключение и баланс.";
+                        var cause = DirectoryHttp.cause(failure);
+                        status = cause instanceof DirectoryHttp.ServiceError || cause instanceof IllegalStateException
+                                ? cause.getMessage() : "Магазин недоступен. Проверьте подключение.";
                     } else {
                         boolean changed = !reply.equals(profile);
                         boolean entitlements = profile == null || !reply.owned.equals(profile.owned)

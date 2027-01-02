@@ -136,10 +136,16 @@ public final class LobbyClient {
         if (mapping != null && mapping.m_90864_()) bind(mapping, key, 0, client);
     }
 
+    private static boolean onlineLoginEnabled;
+
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft client = Minecraft.m_91087_();
+        if (!onlineLoginEnabled) {
+            onlineLoginEnabled = true;
+            OnlineDirectory.enableLogin(new OnlineLogin(client));
+        }
         if (client.f_91074_ == null) {
             ModUpdates.reconnect(client);
             LobbyMusic.tick(client, client.f_91080_ instanceof LobbyScreen

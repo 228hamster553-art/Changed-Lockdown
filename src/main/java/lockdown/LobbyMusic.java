@@ -31,20 +31,27 @@ public final class LobbyMusic {
 
         final String title;
         final ResourceLocation sound;
+        final ResourceLocation file;
         final double seconds;
 
         Track(String title, String path, double seconds) {
             this.seconds = seconds;
             this.title = title;
             this.sound = new ResourceLocation("lockdown", "lobby." + path);
+            this.file = new ResourceLocation("lockdown", "sounds/lobby/" + path + ".ogg");
         }
 
         boolean enabled() {
             return available() && (LobbyPreferences.get().disabledTracks & (1 << ordinal())) == 0;
         }
 
+        boolean hasRecording() {
+            return Minecraft.m_91087_().m_91098_().m_213713_(file).isPresent();
+        }
+
         boolean available() {
-            return ordinal() < FRIDAY.ordinal() || SharedShop.owns("music:" + name().toLowerCase(java.util.Locale.ROOT));
+            return hasRecording()
+                    && (ordinal() < FRIDAY.ordinal() || SharedShop.owns("music:" + name().toLowerCase(java.util.Locale.ROOT)));
         }
     }
 
@@ -60,7 +67,7 @@ public final class LobbyMusic {
         var client = Minecraft.m_91087_();
         boolean stop = preview == track;
         skip(client);
-        if (stop) return;
+        if (stop || !track.hasRecording()) return;
         preview = track;
         previewEnd = LobbyTransition.now() + 20000;
         play(client, track);

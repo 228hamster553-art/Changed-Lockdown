@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { relay } from './online-relay.mjs';
 import { shop } from './online-shop.mjs';
 import { administration } from './online-admin.mjs';
+import { minecraftLogin } from './online-login.mjs';
 
 const secret = (bytes = 24) => randomBytes(bytes).toString('base64url');
 const number = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -54,6 +55,19 @@ export function onlineMatches(file, httpServer) {
         }
         return result;
     }
+    const login = minecraftLogin(store, {
+        enabled: () => readConfig().minecraftLogin === true,
+        configured: () => [...accounts().values()],
+        failure,
+    });
+    function knownAccounts() {
+        const known = new Map(Object.values(store.snapshot().minecraftAccounts).map(account => [
+            account.id, { ...account, verified: store.snapshot().verified[account.id] === true },
+        ]));
+        for (const account of accounts().values()) known.set(account.id, account);
+        return known;
+    }
+
     accounts();
     let scores = { players: {}, completed: {} };
     try { scores = JSON.parse(readFileSync(config.state, 'utf8')); }
@@ -93,7 +107,7 @@ export function onlineMatches(file, httpServer) {
         return ratings;
     }
     const rating = id => table()[id]?.rating ?? 1000;
-    const accountFor = id => [...accounts().values()].find(row => row.id === id);
+    const accountFor = id => knownAccounts().get(id);
     const matching = (a, b) => a.mode === b.mode && a.compat === b.compat;
     const ranked = room => room.ranked && accountFor(room.owner)?.verified === true && room.mode !== 'FREE';
     const owner = account => {
@@ -106,7 +120,7 @@ export function onlineMatches(file, httpServer) {
     const classIds = new Set(['lab_assistant', 'guard', 'conduit', 'mimic', 'medic', 'melody', 'cursed', 'engineer',
         'ghost', 'trapper', 'luminar', 'hopper', 'possessed']);
     const admin = administration(store, {
-        owner, classIds, accounts: () => [...accounts().values()], rated: () => scores.records,
+        owner, classIds, accounts: () => [...knownAccounts().values()], rated: () => scores.records,
         ratingImpact: id => {
             const before = table(), after = replay({ ...store.snapshot().voided, [id]: true });
             return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap(player => {
@@ -426,8 +440,6 @@ export function onlineMatches(file, httpServer) {
     setInterval(() => expire(Date.now()), 1000).unref();
     return async (req, res, json) => {
         try {
-            const account = accounts().get((req.headers.authorization || '').replace(/^Bearer /, ''));
-            if (!account) return json(res, 401, { error: 'Нет токена учётной записи' });
             const chunks = [];
             let size = 0;
             for await (const chunk of req) {
@@ -436,8 +448,19 @@ export function onlineMatches(file, httpServer) {
                 chunks.push(chunk);
             }
             const now = Date.now();
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (body?.op === 'auth_challenge') return json(res, 200, login.start(body, now));
+            if (body?.op === 'auth_finish') return json(res, 200, await login.finish(body, now));
+            const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+            let account = accounts().get(token);
+            if (!account) {
+                const session = login.authenticate(token, now);
+                const known = session && accountFor(session.id);
+                if (known?.uuid === session?.uuid) account = known;
+            }
+            if (!account) return json(res, 401, { error: 'Нет токена учётной записи' });
             expire(now);
-            return json(res, 200, dispatch(account, JSON.parse(Buffer.concat(chunks).toString('utf8')), now));
+            return json(res, 200, dispatch(account, body, now));
         } catch (error) {
             return json(res, error.status || (error instanceof SyntaxError ? 400 : 500),
                 { error: error.status ? error.message : 'Ошибка сервиса' });

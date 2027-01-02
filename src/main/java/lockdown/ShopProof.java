@@ -35,8 +35,7 @@ final class ShopProof {
 
     private static <T> CompletableFuture<T> request(Map<String, ?> body, Class<T> type) {
         if (!OnlineDirectory.configured()) return CompletableFuture.failedFuture(new IllegalStateException("Shop offline"));
-        return DirectoryHttp.request(DirectoryHttp.endpoint(ServerDirectory.url(), "/v2/online"), OnlineDirectory.token(),
-                body, 64 * 1024).thenApply(json -> DirectoryHttp.JSON.fromJson(json, type));
+        return OnlineDirectory.request(body, type);
     }
 
     static CompletableFuture<String> issue(UUID session, UUID player) {

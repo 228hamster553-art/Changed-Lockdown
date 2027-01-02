@@ -60,7 +60,7 @@ export function shop(file, failure) {
     let store = { profiles: {}, receipts: {} };
     try { store = JSON.parse(readFileSync(file, 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    for (const key of ['catalog', 'verified', 'disabled', 'gifts', 'events', 'news', 'voided', 'audit', 'rounds', 'profileSessions'])
+    for (const key of ['catalog', 'verified', 'disabled', 'gifts', 'events', 'news', 'voided', 'audit', 'rounds', 'profileSessions', 'minecraftAccounts', 'minecraftSessions'])
         store[key] ??= {};
 
     function save(next) {

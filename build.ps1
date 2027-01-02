@@ -1,5 +1,6 @@
 param(
     [switch]$IndexOnly,
+    [switch]$Public,
     [string]$Prism = (Join-Path $env:APPDATA 'PrismLauncher'),
     [string]$JavaBin = 'D:\MCreator\jdk\bin',
     [string]$ChangedJar = (Join-Path $Prism 'instances\Lockdown-Test-Host\minecraft\mods\Changed-m1.20.1-v0.15.7-all.jar')
@@ -78,7 +79,15 @@ $music = Join-Path $classes 'assets/lockdown'
 New-Item -ItemType Directory -Force -Path $music | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools/music.json') -Destination $music
 Set-Content -LiteralPath $manifest -Encoding ascii -Value @('Manifest-Version: 1.0','MixinConfigs: lockdown.mixins.json','')
-$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.20.0-forge-1.20.1.jar'
-& (Join-Path $JavaBin 'jar.exe') --create --file $artifact --manifest $manifest -C $classes . -C (Join-Path $PSScriptRoot 'src/main/resources') .
+$resources = Join-Path $PSScriptRoot 'src/main/resources'
+$artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.20.1-forge-1.20.1.jar'
+if ($Public) {
+    $publicResources = Join-Path $build ([Guid]::NewGuid().ToString('N'))
+    & robocopy $resources $publicResources /E /XF *.ogg /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw 'Could not stage public resources.' }
+    $resources = $publicResources
+    $artifact = Join-Path (Split-Path -Parent $PSScriptRoot) 'lockdown-0.20.1-public-forge-1.20.1.jar'
+}
+& (Join-Path $JavaBin 'jar.exe') --create --file $artifact --manifest $manifest -C $classes . -C $resources .
 if ($LASTEXITCODE) { throw 'Packaging failed.' }
 Get-Item -LiteralPath $artifact

@@ -152,10 +152,12 @@ final class LobbyExtras {
         var track = song.track();
         boolean purchased = SharedShop.owns("music:" + song.id());
         if (purchased) confirm = false;
-        String action = purchased ? (track.enabled() ? "Убрать из ротации" : "Вернуть в ротацию")
+        boolean recording = track.hasRecording();
+        String action = !recording ? "Аудиофайл отсутствует" : purchased
+                ? (track.enabled() ? "Убрать из ротации" : "Вернуть в ротацию")
                 : (confirm ? "Подтвердить · " : "Купить · ") + song.price() + " ОА";
         var buy = (LobbyScreen.FlatButton) button(x, floor - 18, w, action, confirm || purchased,
-                purchased || SharedShop.ready() && SharedShop.balance() >= song.price(), () -> {
+                recording && (purchased || SharedShop.ready() && SharedShop.balance() >= song.price()), () -> {
                     if (purchased) LobbyMusic.toggle(track);
                     else if (confirm) SharedShop.buy("music:" + song.id());
                     confirm = !purchased && !confirm;
@@ -163,7 +165,7 @@ final class LobbyExtras {
                 });
         buy.fit = true;
         ((LobbyScreen.FlatButton) button(x, floor - 36, w, LobbyMusic.previewing(track) ? "Остановить" : "Предпрослушать",
-                false, true, () -> { LobbyMusic.preview(track); owner.rebuildExtras(); })).fit = true;
+                false, recording, () -> { LobbyMusic.preview(track); owner.rebuildExtras(); })).fit = true;
         link(x, floor - 54, w / 2 - 2, "Spotify", song.spotify(), "https://open.spotify.com/track/[a-zA-Z0-9]{22}");
         link(x + w / 2 + 2, floor - 54, w / 2 - 2, "YouTube", song.youtube(), "https://www.youtube.com/watch\\?v=[a-zA-Z0-9_-]{11}");
     }

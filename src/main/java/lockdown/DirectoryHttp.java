@@ -31,7 +31,11 @@ final class DirectoryHttp {
     }
 
     static final class ServiceError extends IOException {
-        ServiceError(String message) { super(message); }
+        final int status;
+        ServiceError(int status, String message) {
+            super(message);
+            this.status = status;
+        }
     }
 
     static CompletableFuture<String> request(URI url, String token, Object body, int maximum) {
@@ -49,7 +53,7 @@ final class DirectoryHttp {
                                 com.google.gson.JsonObject.class);
                         if (error != null && error.has("error")) message = error.get("error").getAsString();
                     } catch (RuntimeException ignored) {}
-                    throw new ServiceError(message);
+                    throw new ServiceError(response.statusCode(), message);
                 }
                 // Bound the bytes and keep the request deadline effective during body reads.
                 var bytes = stream.readNBytes(maximum + 1);
@@ -59,6 +63,12 @@ final class DirectoryHttp {
                 throw new java.io.UncheckedIOException(e);
             }
         }).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    static Throwable cause(Throwable error) {
+        while ((error instanceof java.util.concurrent.CompletionException || error instanceof java.io.UncheckedIOException)
+                && error.getCause() != null) error = error.getCause();
+        return error;
     }
 
     static Path file(String name) { return FMLPaths.CONFIGDIR.get().resolve("lockdown-" + name); }

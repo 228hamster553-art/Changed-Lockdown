@@ -644,7 +644,7 @@ public final class LobbyScreen extends Screen {
 
     private void createDefault() {
         var mode = RoundRules.Mode.STANDARD;
-        String suffix = f_96541_.m_91092_() != null && OnlineDirectory.configured() ? ":invite:1" : "";
+        String suffix = f_96541_.m_91092_() != null && OnlineDirectory.readyToPublish() ? ":invite:1" : "";
         HealthSync.request(Action.CREATE, mode.rules().minutes(), "standard" + suffix);
     }
 

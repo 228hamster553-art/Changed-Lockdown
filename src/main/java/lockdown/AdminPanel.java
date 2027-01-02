@@ -276,8 +276,7 @@ final class AdminPanel {
         status = "Подключение…";
         owner.rebuildExtras();
         var client = Minecraft.m_91087_();
-        DirectoryHttp.request(DirectoryHttp.endpoint(ServerDirectory.url(), "/v2/online"), OnlineDirectory.token(), body, 256 * 1024)
-                .thenApply(raw -> DirectoryHttp.JSON.fromJson(raw, JsonObject.class))
+        OnlineDirectory.request(body, JsonObject.class)
                 .whenComplete((result, error) -> client.execute(() -> {
                     busy = false;
                     status = "";
