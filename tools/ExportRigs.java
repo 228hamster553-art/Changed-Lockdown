@@ -104,9 +104,11 @@ class ExportRigs {
         Vector3f pivot = new Vector3f(offset).add(pose.f_171405_, pose.f_171406_, pose.f_171407_);
         bone.put("name", name);
         if (!parent.isEmpty()) bone.put("parent", parent);
-        bone.put("pivot", List.of(-pivot.x, 24 - pivot.y, pivot.z));
+        // The entity renderer flips X and Y. Bedrock import flips X again on
+        // entry to Blockbench, so store the Java X coordinate in the file.
+        bone.put("pivot", List.of(pivot.x, 24 - pivot.y, pivot.z));
         if (pose.f_171408_ != 0 || pose.f_171409_ != 0 || pose.f_171410_ != 0)
-            bone.put("rotation", List.of(Math.toDegrees(-pose.f_171408_), Math.toDegrees(-pose.f_171409_),
+            bone.put("rotation", List.of(Math.toDegrees(pose.f_171408_), Math.toDegrees(pose.f_171409_),
                     Math.toDegrees(pose.f_171410_)));
         var cubes = new ArrayList<Map<String, Object>>();
         for (Object box : (List<?>) field(part, "f_171577_")) {
@@ -114,7 +116,7 @@ class ExportRigs {
             var size = (Vector3f) field(box, "f_171436_");
             var uv = (UVPair) field(box, "f_171439_");
             Map<String, Object> cube = new LinkedHashMap<>();
-            cube.put("origin", List.of(-origin.x - size.x, 24 - origin.y - size.y, origin.z));
+            cube.put("origin", List.of(origin.x, 24 - origin.y - size.y, origin.z));
             cube.put("size", List.of(size.x, size.y, size.z));
             cube.put("uv", List.of(uv.m_171612_(), uv.m_171613_()));
             Object expansion = field(box, "f_171437_");
