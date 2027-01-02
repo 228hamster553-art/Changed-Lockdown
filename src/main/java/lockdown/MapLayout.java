@@ -57,7 +57,7 @@ final class MapLayout extends SavedData {
         READER("Считыватель → двери"), POWER("Щиток → генератор и два устройства"),
         TERMINAL("Терминал → задачи и выход"), EXIT("Выход → двери"),
         GRATE("Решётка → выход обхода"), ISOLATION("Изоляция → дверь"), SECTOR("Сектор → щиток"),
-        OBJECT("Объект лобби / полигона");
+        OBJECT("Объект лобби / полигона"), INTERCOM("Микрофон → громкоговорители");
         final String label;
         LinkKind(String label) { this.label = label; }
     }

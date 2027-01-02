@@ -138,6 +138,24 @@ public final class VentNetwork extends SavedData {
         return null;
     }
 
+    Hatch configured(BlockPos pos) { return labels.get(pos); }
+
+    String label(ServerLevel level, BlockPos pos, AccessZone zone, String name) {
+        if (!level.m_8055_(pos).m_204336_(ChangedTags.Blocks.DUCT_EXIT)) return "Здесь нет вентиляционного люка.";
+        if (zone == null) {
+            labels.remove(pos);
+            m_77762_();
+            return "Восстановлено автоматическое название.";
+        }
+        name = name.strip();
+        if (name.isBlank() || name.length() > NAME_LENGTH || name.chars().anyMatch(Character::isISOControl))
+            return "Укажите название люка.";
+        if (!labels.containsKey(pos) && labels.size() >= LIMIT) return "Достигнут лимит названий.";
+        labels.put(pos, new Hatch(zone.label, name));
+        m_77762_();
+        return zone.label + " · " + name;
+    }
+
     String edit(ServerPlayer player, ServerLevel level, BlockPos clicked) {
         if (player.m_20161_()) {
             if (labels.remove(clicked) == null) return "У этого люка автоматическое название.";

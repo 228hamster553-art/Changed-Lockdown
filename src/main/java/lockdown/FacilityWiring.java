@@ -48,6 +48,29 @@ final class FacilityWiring extends SavedData {
     }
 
     List<Circuit> circuits() { return List.copyOf(circuits.values()); }
+
+    Circuit circuit(BlockPos panel) { return circuits.get(panel); }
+
+    void unlink(BlockPos panel) {
+        if (circuits.remove(panel) != null) m_77762_();
+    }
+
+    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point, boolean copy, boolean copyLinks) {
+        if (copy && !copyLinks) return;
+        var moved = new LinkedHashMap<BlockPos, Circuit>();
+        circuits.forEach((pos, circuit) -> {
+            boolean inside = box.contains(pos);
+            if (copy && !inside) return;
+            var panel = inside ? point.apply(pos) : pos;
+            var generator = box.contains(circuit.generator()) ? point.apply(circuit.generator()) : circuit.generator();
+            var first = box.contains(circuit.first()) ? point.apply(circuit.first()) : circuit.first();
+            var second = box.contains(circuit.second()) ? point.apply(circuit.second()) : circuit.second();
+            moved.put(panel, new Circuit(panel, generator, first, second));
+        });
+        if (!copy) circuits.clear();
+        circuits.putAll(moved);
+        m_77762_();
+    }
     Map<BlockPos, BlockState> arenaSnapshot() { return Map.copyOf(temporary); }
 
     void remember(ServerLevel level, Map<BlockPos, BlockState> states) {

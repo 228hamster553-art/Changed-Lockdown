@@ -28,6 +28,9 @@ final class MapEditorScreen extends Screen {
     private String count = "1", chance = "100";
     private boolean refill = true;
     private CompoundTag lastContents;
+    private String ventName = "";
+    private int ventZone;
+    private long ventSource = Long.MIN_VALUE;
     private int lastZone = Integer.MIN_VALUE;
     private long lastSource = Long.MIN_VALUE;
     private long lastExit = Long.MIN_VALUE;
@@ -42,10 +45,8 @@ final class MapEditorScreen extends Screen {
         } else if (state.m_128471_("Open")) {
             if (client.f_91080_ instanceof MapEditorScreen screen) screen.m_7856_();
             else {
-                String type = state.m_128461_("SelectedType");
-                if (type.equals("Door")) selectedTab = 1;
-                if (type.equals("Box")) selectedTab = 2;
-                if (state.m_128451_("Tool") == MapLayout.LinkKind.EXIT.ordinal()) selectedTab = 3;
+                var type = kind();
+                if (type != null) selectedTab = type.tab;
                 client.m_91152_(new MapEditorScreen());
             }
         }
@@ -81,17 +82,19 @@ final class MapEditorScreen extends Screen {
         MenuFrame.nav(box, m_142416_(MenuFrame.action(MenuFrame.label("gui.back"), false, this::m_7379_)),
                 TABS.length, TABS.length + 1);
         int top = y + 22;
+        var kind = kind();
+        if (kind != null && kind.tab == selectedTab) top += context(kind, top);
         switch (selectedTab) {
             case 0 -> { zones(top); boundaries(); top += 22; }
             case 1 -> doors();
             case 2 -> { loot(top); top += 20; }
-            case 3 -> { objects(top); links(top + 42); top += 64; }
+            case 3 -> { if (kind == null) { objects(top); links(top + 42); top += 64; } else if (kind == MapObject.Kind.NPC || kind == MapObject.Kind.DEVICE) { objects(top); top += 44; } }
             case 4 -> points();
             default -> validation();
         }
         int bottom = y + height - 42;
         var recent = view.m_128465_("Recent");
-        for (int i = Math.min(3, recent.length) - 1; i >= 0; i--) {
+        for (int i = (kind == null ? Math.min(3, recent.length) : 0) - 1; i >= 0; i--) {
             var last = MapTools.Tool.values()[recent[i]];
             rows.add(0, new Row("Недавний · " + last.label, true, () -> tool(last)));
         }
@@ -181,6 +184,96 @@ final class MapEditorScreen extends Screen {
         for (var choice : choices) row(choice.label, () -> tool(choice));
     }
 
+    private static MapObject.Kind kind() {
+        String value = view.m_128461_("Kind");
+        if (value.isEmpty()) return null;
+        return MapObject.Kind.valueOf(value);
+    }
+
+    private void linkFrom(String label, MapLayout.LinkKind kind, boolean reverse) {
+        row(label, () -> leave(MapEditor.Action.OBJECT_LINK, kind.ordinal() + (reverse ? " reverse" : "")));
+    }
+
+    private int context(MapObject.Kind kind, int top) {
+        String title = kind == MapObject.Kind.EXIT ? view.m_128461_("ExitName")
+                : kind == MapObject.Kind.POINT ? view.m_128461_("PointName") : kind.label;
+        row(title + " · " + coords(MapLayout.pos(view, "Source")), () -> {});
+        switch (kind) {
+            case READER -> linkFrom("Привязать дверь", MapLayout.LinkKind.READER, false);
+            case DOOR -> linkFrom("Привязать кейпад", MapLayout.LinkKind.READER, true);
+            case GENERATOR -> {
+                linkFrom("Указать щиток питания", MapLayout.LinkKind.POWER, true);
+                linkFrom("Привязать к терминалу связи", MapLayout.LinkKind.TERMINAL, true);
+            }
+            case PANEL -> {
+                linkFrom("Настроить питание · генератор и два потребителя", MapLayout.LinkKind.POWER, false);
+                row("Сбросить цепь питания", MapEditor.Action.CLEAR_CIRCUIT);
+                linkFrom("Назначить аварийным щитком сектора", MapLayout.LinkKind.SECTOR, false);
+                linkFrom("Привязать к терминалу связи", MapLayout.LinkKind.TERMINAL, true);
+            }
+            case PUMP -> linkFrom("Привязать к терминалу связи", MapLayout.LinkKind.TERMINAL, true);
+            case MICROPHONE -> linkFrom("Привязать громкоговоритель", MapLayout.LinkKind.INTERCOM, false);
+            case SPEAKER -> linkFrom("Привязать микрофон", MapLayout.LinkKind.INTERCOM, true);
+            case TERMINAL -> linkFrom("Привязать задачу или выход", MapLayout.LinkKind.TERMINAL, false);
+            case GRATE -> linkFrom("Задать противоположный выход", MapLayout.LinkKind.GRATE, false);
+            case LOOT -> {
+                row("Предмет · " + view.m_128461_("ItemName"), () -> {});
+                row("Заменить предметом из второй руки", MapEditor.Action.FLOOR_ITEM);
+                row("Удалить точку лута", () -> send(MapEditor.Action.FLOOR_ITEM, "remove"));
+            }
+            case POINT -> {
+                row("Применить текущее направление взгляда", MapEditor.Action.POINT_EDIT);
+                row("Удалить точку", () -> send(MapEditor.Action.POINT_EDIT, "remove"));
+            }
+            case EXIT -> {
+                long position = view.m_128454_("Source");
+                if (lastExit != position) {
+                    lastExit = position;
+                    minutes = Integer.toString(view.m_128451_("Minutes"));
+                    generators = Integer.toString(view.m_128451_("Generators"));
+                }
+                int half = (width - 18) / 2;
+                field("Минута открытия", x + 7, top, half, minutes, 2, v -> minutes = v);
+                field("Генераторы", x + half + 11, top, half, generators, 2, v -> generators = v);
+                row("Сохранить условия открытия", () -> send(MapEditor.Action.EXIT_RULE, minutes + " " + generators));
+                linkFrom("Привязать дверь выхода", MapLayout.LinkKind.EXIT, false);
+                linkFrom("Привязать к терминалу связи", MapLayout.LinkKind.TERMINAL, true);
+                if (view.m_128471_("Plain")) {
+                    row("Радиус 1,5 блока", () -> send(MapEditor.Action.POINT_EDIT, "narrow"));
+                    row("Радиус 4 блока", () -> send(MapEditor.Action.POINT_EDIT, "wide"));
+                }
+                row("Удалить зону выхода", () -> send(MapEditor.Action.POINT_EDIT, "remove"));
+                targets();
+                return 20;
+            }
+            case VENT -> {
+                long position = view.m_128454_("Source");
+                if (ventSource != position) {
+                    ventSource = position;
+                    ventName = view.m_128461_("VentName");
+                    ventZone = view.m_128451_("VentZone");
+                }
+                field("Название люка", x + 7, top, width - 14, ventName, VentNetwork.NAME_LENGTH, v -> ventName = v);
+                row("Локация · " + AccessZone.values()[ventZone].label, () -> {
+                    ventZone = (ventZone + 1) % AccessZone.values().length;
+                    m_7856_();
+                });
+                row("Сохранить название", () -> send(MapEditor.Action.VENT_LABEL, ventZone + "|" + ventName));
+                row("Автоматическое название", MapEditor.Action.VENT_LABEL);
+                return 20;
+            }
+            case DEVICE -> {
+                linkFrom("Использовать как терминал связи", MapLayout.LinkKind.TERMINAL, false);
+                linkFrom("Использовать как служебную решётку", MapLayout.LinkKind.GRATE, false);
+                linkFrom("Подключить аварийную изоляцию", MapLayout.LinkKind.ISOLATION, false);
+                linkFrom("Указать щиток сектора", MapLayout.LinkKind.SECTOR, false);
+            }
+            default -> { }
+        }
+        if (kind != MapObject.Kind.DOOR && kind != MapObject.Kind.READER) targets();
+        return 0;
+    }
+
     private void doors() {
         tools(MapTools.Tool.DOOR_SMALL, MapTools.Tool.DOOR, MapTools.Tool.READER, MapTools.Tool.ACCESS);
         row("Привязать кейпад или удалённый пульт", () ->
@@ -250,7 +343,7 @@ final class MapEditorScreen extends Screen {
     }
 
     private void objects(int top) {
-        if (view.m_128441_("Source") && view.m_128451_("Tool") == MapLayout.LinkKind.OBJECT.ordinal()
+        if (view.m_128441_("Source")
                 && view.m_128454_("Source") != lastSource) {
             lastSource = view.m_128454_("Source");
             label = view.m_128461_("ObjectLabel");
@@ -274,6 +367,7 @@ final class MapEditorScreen extends Screen {
         }
         tools(MapTools.Tool.GENERATOR, MapTools.Tool.PUMP, MapTools.Tool.PANEL, MapTools.Tool.VENT_PLACE,
                 MapTools.Tool.VENT, MapTools.Tool.CARGO, MapTools.Tool.EMERGENCY, MapTools.Tool.MICROPHONE, MapTools.Tool.SPEAKER);
+        row("Настроить установленный объект · ПКМ", () -> leave(MapEditor.Action.PICK_OBJECT, ""));
         row("Выбрать блок или NPC", () -> leave(MapEditor.Action.ARM, Integer.toString(MapLayout.LinkKind.OBJECT.ordinal())));
     }
 

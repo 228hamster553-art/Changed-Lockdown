@@ -1,6 +1,12 @@
 package lockdown;
 
 import java.util.LinkedHashMap;
+import net.ltxprogrammer.changed.block.AbstractLabDoor;
+import net.ltxprogrammer.changed.block.AbstractLargeLabDoor;
+import net.ltxprogrammer.changed.block.AbstractLargePanel;
+import net.ltxprogrammer.changed.block.NineSection;
+import net.ltxprogrammer.changed.block.QuarterSection;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
@@ -34,6 +40,7 @@ final class MapTransform {
                     pos.m_123342_() - origin.m_123342_(), rotate ? dx : dz);
         };
         var parts = new LinkedHashMap<BlockPos, Part>();
+        var movedAnchors = new LinkedHashMap<BlockPos, BlockPos>();
         for (var cursor : BlockPos.m_121940_(origin, box.max())) {
             var pos = cursor.m_7949_();
             var out = point.apply(pos);
@@ -43,34 +50,36 @@ final class MapTransform {
             if (!box.contains(out) && !level.m_8055_(out).m_60795_()) return null;
             var anchor = AccessControl.anchor(state, pos);
             if (anchor != null && !box.contains(anchor)) return null;
-            if (state.m_60734_() instanceof net.ltxprogrammer.changed.block.AbstractLargeLabDoor) {
-                var facing = state.m_61143_(net.minecraft.world.level.block.HorizontalDirectionalBlock.f_54117_);
-                for (var section : net.ltxprogrammer.changed.block.NineSection.values()) {
-                    if (!box.contains(net.ltxprogrammer.changed.block.NineSection.CENTER.getRelative(anchor, facing, section))) return null;
-                }
-                if (mirror) return null;
-            }
-            if (state.m_60734_() instanceof net.ltxprogrammer.changed.block.AbstractLargePanel) {
-                var center = GeneratorObjective.center(level, pos);
-                var facing = state.m_61143_(net.minecraft.world.level.block.HorizontalDirectionalBlock.f_54117_);
-                if (center == null || mirror) return null;
-                for (var section : net.ltxprogrammer.changed.block.NineSection.values()) {
-                    if (!box.contains(net.ltxprogrammer.changed.block.NineSection.CENTER.getRelative(center, facing, section))) return null;
+            if (state.m_60734_() instanceof AbstractLargeLabDoor || state.m_60734_() instanceof AbstractLargePanel) {
+                var property = state.m_60734_() instanceof AbstractLargeLabDoor ? AbstractLargeLabDoor.SECTION : AbstractLargePanel.SECTION;
+                var facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+                var center = state.m_61143_(property).getRelative(pos, facing, NineSection.CENTER);
+                for (var section : NineSection.values()) {
+                    var part = NineSection.CENTER.getRelative(center, facing, section);
+                    if (!box.contains(part)) return null;
+                    var actual = level.m_8055_(part);
+                    if (actual.m_60734_() != state.m_60734_() || actual.m_61143_(property) != section
+                            || actual.m_61143_(HorizontalDirectionalBlock.f_54117_) != facing) return null;
                 }
             }
-            if (state.m_60734_() instanceof net.ltxprogrammer.changed.block.AbstractLabDoor) {
-                var facing = state.m_61143_(net.minecraft.world.level.block.HorizontalDirectionalBlock.f_54117_);
-                for (var section : net.ltxprogrammer.changed.block.QuarterSection.values()) {
-                    if (!box.contains(net.ltxprogrammer.changed.block.QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, section))) return null;
+            if (state.m_60734_() instanceof AbstractLabDoor) {
+                var facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+                for (var section : QuarterSection.values()) {
+                    var part = QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, section);
+                    if (!box.contains(part)) return null;
+                    var actual = level.m_8055_(part);
+                    if (actual.m_60734_() != state.m_60734_() || actual.m_61143_(AbstractLabDoor.SECTION) != section
+                            || actual.m_61143_(HorizontalDirectionalBlock.f_54117_) != facing) return null;
                 }
+                if (mirror && anchor.equals(pos)) movedAnchors.put(anchor,
+                        point.apply(QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, QuarterSection.BOTTOM_RIGHT)));
             }
             var entity = level.m_7702_(pos);
             if (StandardObjectives.box(state) && (rotate || mirror)) {
                 int angle = state.m_61143_(StandardObjectives.ANGLE);
                 state = state.m_61124_(StandardObjectives.ANGLE, Math.floorMod(rotate ? angle + 2 : -angle, 8));
             } else if (rotate) state = state.m_60717_(Rotation.CLOCKWISE_90);
-            else if (mirror && state.m_60734_() instanceof net.ltxprogrammer.changed.block.AbstractLabDoor) return null;
-            else if (mirror) state = state.m_60715_(Mirror.FRONT_BACK);
+            else if (mirror) state = mirror(state, pos, point);
             parts.put(pos, new Part(state, entity == null ? null : entity.m_187480_()));
         }
         if (!copy) parts.keySet().forEach(pos -> level.m_7731_(pos, Blocks.f_50016_.m_49966_(), 2 | 16 | 32));
@@ -90,7 +99,11 @@ final class MapTransform {
         move(map.boxLoot, box, point, copy);
         move(map.exitRules, box, point, copy);
         MapTransform.move(map.interactions, box, point, copy);
-        MapTransform.links(map.links, box, point, copy, operation.equals("copy_links"));
+        UnaryOperator<BlockPos> linksPoint = pos -> movedAnchors.getOrDefault(pos, point.apply(pos));
+        boolean copyLinks = operation.equals("copy_links");
+        MapTransform.links(map.links, box, linksPoint, copy, copyLinks);
+        FacilityWiring.get(level).transform(box, linksPoint, copy, copyLinks);
+        Intercom.wiring(level).transform(box, point, copy, copyLinks);
         FloorLootSpawns.get(level).transform(level, box, point, copy);
         VentNetwork.get(level).transform(box, point, copy);
         ArenaSetup.get(level.m_7654_()).transform(box, point, copy, rotate, mirror);
@@ -103,9 +116,43 @@ final class MapTransform {
             map.trainingEntry = transformPoint(map.trainingEntry, box, point, rotate, mirror);
             map.trainingReturn = transformPoint(map.trainingReturn, box, point, rotate, mirror);
         }
-        AccessControl.get(level).transform(box, point, copy, operation.equals("copy_links"));
+        AccessControl.get(level).transform(box, point, linksPoint, copy, copyLinks);
         map.m_77762_();
         return destination;
+    }
+
+    private static BlockState mirror(BlockState state, BlockPos pos, UnaryOperator<BlockPos> point) {
+        var block = state.m_60734_();
+        if (block instanceof AbstractLabDoor) {
+            var facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+            return state.m_61124_(HorizontalDirectionalBlock.f_54117_, Mirror.FRONT_BACK.m_54848_(facing))
+                    .m_61124_(AbstractLabDoor.SECTION, flip(state.m_61143_(AbstractLabDoor.SECTION)));
+        }
+        if (block instanceof AbstractLargeLabDoor || block instanceof AbstractLargePanel) {
+            var property = block instanceof AbstractLargeLabDoor ? AbstractLargeLabDoor.SECTION : AbstractLargePanel.SECTION;
+            var facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+            var center = point.apply(state.m_61143_(property).getRelative(pos, facing, NineSection.CENTER));
+            var mirrored = Mirror.FRONT_BACK.m_54848_(facing);
+            return state.m_61124_(HorizontalDirectionalBlock.f_54117_, mirrored)
+                    .m_61124_(property, sectionAt(center, mirrored, point.apply(pos)));
+        }
+        return state.m_60715_(Mirror.FRONT_BACK);
+    }
+
+    static NineSection sectionAt(BlockPos center, net.minecraft.core.Direction facing, BlockPos pos) {
+        for (var section : NineSection.values()) {
+            if (NineSection.CENTER.getRelative(center, facing, section).equals(pos)) return section;
+        }
+        throw new IllegalStateException("Invalid mirrored Changed section");
+    }
+
+    static QuarterSection flip(QuarterSection section) {
+        return switch (section) {
+            case BOTTOM_LEFT -> QuarterSection.BOTTOM_RIGHT;
+            case BOTTOM_RIGHT -> QuarterSection.BOTTOM_LEFT;
+            case TOP_LEFT -> QuarterSection.TOP_RIGHT;
+            case TOP_RIGHT -> QuarterSection.TOP_LEFT;
+        };
     }
 
     static <T> void move(Map<BlockPos, T> positions, MapLayout.Box box, UnaryOperator<BlockPos> point, boolean copy) {

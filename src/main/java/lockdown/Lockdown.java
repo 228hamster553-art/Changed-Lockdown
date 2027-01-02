@@ -3896,6 +3896,11 @@ public final class Lockdown {
         if (event.getHand() != InteractionHand.MAIN_HAND) return;
         if (event.getTarget() instanceof FloorLoot loot && editing(player) && MapTools.isTool(player.m_21205_())) {
             var tool = MapTools.selected(player.m_21205_());
+            if (MapEditor.floorItem(player, loot.m_20183_())) {
+                event.setCancellationResult(InteractionResult.SUCCESS);
+                event.setCanceled(true);
+                return;
+            }
             if (tool == MapTools.Tool.LOOT) {
                 var floor = loot.m_20183_().m_7495_();
                 var hit = new net.minecraft.world.phys.BlockHitResult(loot.m_20182_(), net.minecraft.core.Direction.UP, floor, false);

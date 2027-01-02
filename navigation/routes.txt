@@ -84,3 +84,6 @@
 
 Перенос участка|MapEditorScreen.boundaries MapEditor.handle MapTransform.apply AccessControl.transform
 Тестирование на месте|MapEditor.handle Lockdown.testFromHere Lockdown.startPractice Lockdown.returnToEditor
+
+
+Настройки объекта по ПКМ|MapEditor.block MapObject.at MapEditor.inspect MapEditor.sync MapEditorScreen.context MapEditor.handle

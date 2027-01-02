@@ -262,6 +262,34 @@ final class ArenaSetup extends SavedData {
         }
     }
 
+    Point lobbyPoint() { return lobby; }
+    boolean hasSpawn(BlockPos pos, boolean hunter) { return teamSpawns(hunter).stream().anyMatch(point -> point.block().equals(pos)); }
+
+    boolean editPoint(Point point, String kind, boolean remove) {
+        var tool = switch (kind) {
+            case "Выжившие" -> MapTools.Tool.SURVIVOR;
+            case "Охотники" -> MapTools.Tool.HUNTER;
+            case "Спавн лобби" -> MapTools.Tool.LOBBY;
+            default -> null;
+        };
+        if (tool == null) return false;
+        if (remove) removePoint(tool, point);
+        else markPoint(tool, point, false);
+        return true;
+    }
+
+    boolean editExit(BlockPos pos, double radius, boolean remove) {
+        for (int i = 0; i < exits.size(); i++) {
+            var exit = exits.get(i);
+            if (!exit.point().block().equals(pos)) continue;
+            if (remove) exits.remove(i);
+            else exits.set(i, new ExitSite(exit.point(), radius, exit.kind()));
+            m_77762_();
+            return true;
+        }
+        return false;
+    }
+
     List<ExitSite> exits() {
         return List.copyOf(exits);
     }

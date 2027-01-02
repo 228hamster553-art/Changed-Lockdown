@@ -67,6 +67,8 @@ final class FloorLootSpawns extends SavedData {
         return points.values().stream().anyMatch(stack -> stack.m_41720_() == item);
     }
 
+    ItemStack item(BlockPos position) { return points.getOrDefault(position, ItemStack.f_41583_); }
+
     boolean contains(BlockPos position) {
         return points.containsKey(position) || legacyRandomPoints.contains(position);
     }

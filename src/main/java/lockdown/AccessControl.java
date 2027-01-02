@@ -331,14 +331,21 @@ final class AccessControl extends SavedData {
         });
     }
 
-    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point, boolean copy, boolean copyLinks) {
-        MapTransform.move(modes, box, point, copy);
-        MapTransform.move(requiredZones, box, point, copy);
+    void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point,
+                   java.util.function.UnaryOperator<BlockPos> anchors, boolean copy, boolean copyLinks) {
+        MapTransform.move(modes, box, anchors, copy);
+        MapTransform.move(requiredZones, box, anchors, copy);
+        for (var positions : List.of(publicDoors, redstoneDoors)) {
+            var moved = positions.stream().filter(box::contains).map(anchors).toList();
+            if (!copy) positions.removeIf(box::contains);
+            positions.addAll(moved);
+        }
+        unlockedDoors.removeIf(box::contains);
         var links = new LinkedHashMap<BlockPos, Set<BlockPos>>();
         readers.forEach((reader, doors) -> {
             for (var door : doors) {
                 var from = box.contains(reader) ? point.apply(reader) : reader;
-                var to = box.contains(door) ? point.apply(door) : door;
+                var to = box.contains(door) ? anchors.apply(door) : door;
                 if (!copy || copyLinks && (!from.equals(reader) || !to.equals(door))) {
                     links.computeIfAbsent(from, key -> new LinkedHashSet<>()).add(to);
                 }
@@ -521,7 +528,12 @@ final class AccessControl extends SavedData {
     }
 
     static boolean redstonePowered(ServerLevel level, BlockPos anchor) {
-        return level.m_277185_(anchor.m_7495_(), Direction.DOWN) > 0;
+        if (level.m_277185_(anchor.m_7495_(), Direction.DOWN) > 0) return true;
+        var state = level.m_8055_(anchor);
+        if (!(state.m_60734_() instanceof AbstractLabDoor)) return false;
+        var facing = state.m_61143_(HorizontalDirectionalBlock.f_54117_);
+        var other = QuarterSection.BOTTOM_LEFT.getRelative(anchor, facing, QuarterSection.BOTTOM_RIGHT);
+        return level.m_277185_(other.m_7495_(), Direction.DOWN) > 0;
     }
 
     boolean unlocked(BlockPos anchor) {

@@ -26,7 +26,7 @@ public final class MapEditor {
         OPEN, CORNERS, NUDGE, ARENA, LOBBY, TRAINING, SELECT_ZONE, NEW_ZONE, UPDATE_ZONE, ADD_BOX, DELETE_ZONE,
         LOBBY_ENTRY, TRAINING_ENTRY, TRAINING_RETURN, DUMMY, INFECTION, CLEAR_INFECTION, ARM, DELETE_LINK,
         CONFIGURE, REMOVE_OBJECT, EXIT_RULE, EMERGENCY, CHECK, VISIT, EXPORT, UNDO, TRIAL, TRAP, REMOVE_TRAINING_POINT,
-        REDO, PICK_TOOL, PICK_OBJECT, ANGLE, DOOR_MODE, BOX_LOOT, COPY_LOOT, TRANSFORM, TEST_HERE, BOX_ROTATE, DOOR_LINK
+        REDO, PICK_TOOL, PICK_OBJECT, ANGLE, DOOR_MODE, BOX_LOOT, COPY_LOOT, TRANSFORM, TEST_HERE, BOX_ROTATE, DOOR_LINK, OBJECT_LINK, VENT_LABEL, FLOOR_ITEM, POINT_EDIT, CLEAR_CIRCUIT
     }
     private record Store(String id, Function<ServerLevel, ? extends SavedData> get,
                          Function<CompoundTag, ? extends SavedData> load) {}
@@ -96,7 +96,7 @@ public final class MapEditor {
         final ArrayDeque<Integer> recent = new ArrayDeque<>();
         UUID entity;
         LinkKind tool;
-        boolean corners;
+        boolean corners, reverse;
         int zone = -1;
         List<MapLayout.Issue> issues = List.of();
     }
@@ -178,8 +178,7 @@ public final class MapEditor {
 
     static boolean block(ServerPlayer player, BlockPos pos, boolean left) {
         if (!allowed(player) || !MapTools.isToolkit(player.m_21205_())) return false;
-        var session = SESSIONS.get(player.m_20148_());
-        if (session == null) return false;
+        var session = SESSIONS.computeIfAbsent(player.m_20148_(), key -> new Session());
         if (session.corners) {
             if (left) session.first = pos.m_7949_();
             else session.second = pos.m_7949_();
@@ -201,25 +200,10 @@ public final class MapEditor {
             }
             return true;
         }
-        if (session.tool == null) {
-            var level = player.m_20194_().m_129783_();
-            var state = level.m_8055_(pos);
-            var active = MapTools.selected(player.m_21205_());
-            if (!player.m_20161_() && active != MapTools.Tool.READER && active != MapTools.Tool.VENT
-                    && (StandardObjectives.box(state) || AccessControl.anchor(state, pos) != null
-                    || state.m_60713_(AccessControl.READER.get()) || GeneratorObjective.center(level, pos) != null
-                    || state.m_60713_(StandardObjectives.PUMP.get()) || state.m_60713_(StandardObjectives.PANEL.get())
-                    || VentNetwork.get(level).positions().contains(pos) || MapLayout.sourceExit(level, pos) != null)) {
-                session.source = pos.m_7949_();
-                session.entity = null;
-                if (MapLayout.sourceExit(level, pos) != null) session.tool = LinkKind.EXIT;
-                sync(player, session, "", true);
-                return true;
-            }
-            return false;
-        }
+        if (session.tool == null) return !player.m_20161_() && inspect(player, session, pos, false);
         var level = player.m_20194_().m_129783_();
-        if (session.source == null || player.m_20161_() || session.tool == LinkKind.OBJECT) {
+        if (session.tool == LinkKind.OBJECT) return inspect(player, session, pos, true);
+        if (session.source == null || player.m_20161_()) {
             if (session.tool == LinkKind.EXIT && MapLayout.sourceExit(level, pos) == null) {
                 sync(player, session, "Выберите пол в центре выхода.", false);
                 return true;
@@ -238,10 +222,30 @@ public final class MapEditor {
         return true;
     }
 
+    private static boolean inspect(ServerPlayer player, Session session, BlockPos pos, boolean allowBlock) {
+        var level = player.m_20194_().m_129783_();
+        var object = MapObject.at(level, pos);
+        if (object == null && !allowBlock) return false;
+        session.source = object == null ? pos.m_7949_() : object.pos().m_7949_();
+        session.entity = null;
+        session.tool = null;
+        session.reverse = false;
+        sync(player, session, "Выбран объект · " + coordinates(session.source), true);
+        return true;
+    }
+
+    static boolean floorItem(ServerPlayer player, BlockPos pos) {
+        if (!allowed(player) || player.m_20161_()) return false;
+        return inspect(player, SESSIONS.computeIfAbsent(player.m_20148_(), key -> new Session()), pos, false);
+    }
+
     static boolean entity(ServerPlayer player, Entity target) {
-        var session = SESSIONS.get(player.m_20148_());
-        if (!allowed(player) || session == null || session.tool != LinkKind.OBJECT || !MapTools.isToolkit(player.m_21205_())
+        if (!allowed(player) || !MapTools.isToolkit(player.m_21205_())
                 || !(target instanceof net.minecraft.world.entity.LivingEntity) || target instanceof net.minecraft.world.entity.player.Player) return false;
+        var session = SESSIONS.computeIfAbsent(player.m_20148_(), key -> new Session());
+        if (session.tool != LinkKind.OBJECT && !MapLayout.get(player.m_20194_().m_129783_()).npcs.containsKey(target.m_20148_())) return false;
+        session.tool = null;
+        session.reverse = false;
         session.entity = target.m_20148_();
         session.source = target.m_20183_();
         sync(player, session, "Выбран NPC · " + target.m_7755_().getString(), true);
@@ -258,7 +262,10 @@ public final class MapEditor {
         boolean open = true;
         String notice = "";
         switch (action) {
-            case OPEN -> { }
+            case OPEN -> {
+                session.tool = null;
+                session.reverse = false;
+            }
             case PICK_TOOL -> {
                 int tool = index(value, MapTools.Tool.values().length);
                 if (tool < 0) return;
@@ -270,6 +277,17 @@ public final class MapEditor {
                 while (session.recent.size() > 5) session.recent.removeLast();
                 MapTools.select(player, tool);
                 open = false;
+            }
+            case OBJECT_LINK -> {
+                var parts = value.split(" ");
+                int kind = index(parts[0], LinkKind.values().length);
+                if (kind < 0 || session.source == null || session.entity != null) return;
+                session.tool = LinkKind.values()[kind];
+                session.reverse = parts.length == 2 && parts[1].equals("reverse");
+                session.corners = false;
+                session.copyBox = null;
+                open = false;
+                notice = "ПКМ по второму объекту · " + session.tool.label;
             }
             case PICK_OBJECT -> {
                 session.corners = false;
@@ -307,6 +325,7 @@ public final class MapEditor {
                 int selected = index(value, LinkKind.values().length);
                 if (selected < 0) return;
                 session.tool = LinkKind.values()[selected];
+                session.reverse = false;
                 session.copyBox = null;
                 session.source = null;
                 session.entity = null;
@@ -452,6 +471,35 @@ public final class MapEditor {
                 AccessControl.setDoor(level, door, false);
                 yield "Режим двери сохранён.";
             }
+            case VENT_LABEL -> {
+                if (session.source == null) yield "Выберите люк.";
+                var data = value.split("\\|", 2);
+                if (value.isEmpty()) yield VentNetwork.get(level).label(level, session.source, null, "");
+                int zone = index(data[0], AccessZone.values().length);
+                if (zone < 0 || data.length != 2) yield "Выберите локацию и название.";
+                yield VentNetwork.get(level).label(level, session.source, AccessZone.values()[zone], data[1]);
+            }
+            case FLOOR_ITEM -> {
+                var loot = FloorLootSpawns.get(level);
+                if (session.source == null || !loot.contains(session.source)) yield "Выберите лут на полу.";
+                if (value.equals("remove")) {
+                    loot.remove(level, session.source);
+                    yield "Точка лута удалена.";
+                }
+                var item = player.m_21206_().m_41777_();
+                if (item.m_41619_() || MapTools.isToolkit(item)) yield "Возьмите новый предмет во вторую руку.";
+                if (!loot.add(level, session.source, item)) yield "Место перекрыто или это старая случайная точка.";
+                FloorLootSpawns.refresh(level, session.source, item, true);
+                yield "Предмет обновлён.";
+            }
+            case CLEAR_CIRCUIT -> {
+                if (session.source == null) yield "Выберите щиток.";
+                FacilityWiring.get(level).unlink(session.source);
+                var wiring = map.links.get(session.source);
+                if (wiring != null) wiring.removeIf(link -> link.kind().equals("POWER"));
+                yield "Цепь щитка сброшена.";
+            }
+            case POINT_EDIT -> editPoint(level, map, session.source, point, value);
             case CONFIGURE -> configure(level, map, session, value);
             case REMOVE_OBJECT -> {
                 if (session.source == null) yield "Выберите объект.";
@@ -548,9 +596,60 @@ public final class MapEditor {
         return "Действие назначено.";
     }
 
+    private static String editPoint(ServerLevel level, MapLayout map, BlockPos pos, ArenaSetup.Point at, String value) {
+        if (pos == null) return "Выберите точку.";
+        var setup = ArenaSetup.get(level.m_7654_());
+        var exit = MapLayout.sourceExit(level, pos);
+        if (exit != null) {
+            if (value.equals("remove")) {
+                setup.editExit(exit.point().block(), exit.radius(), true);
+                map.exitRules.remove(exit.point().block());
+                var links = map.links.get(exit.point().block());
+                if (links != null) links.removeIf(link -> link.kind().equals("EXIT"));
+            } else if (exit.kind() == ExitSite.Kind.PLAIN && (value.equals("wide") || value.equals("narrow"))) {
+                setup.editExit(exit.point().block(), value.equals("wide") ? 4 : 1.5, false);
+            } else return "Ширина меняется у обычного выхода.";
+            return "Выход обновлён.";
+        }
+        String kind = MapObject.pointName(level, map, pos);
+        if (kind == null) return "Точка не найдена.";
+        var next = new ArenaSetup.Point(at.dimension(), pos.m_123341_() + .5, pos.m_123342_(),
+                pos.m_123343_() + .5, at.yaw(), at.pitch());
+        boolean remove = value.equals("remove");
+        if (setup.editPoint(next, kind, remove)) return "Точка обновлена.";
+        ArenaSetup.Point replacement = remove ? null : next;
+        switch (kind) {
+            case "Инфекция" -> replacePoint(map.infection, pos, replacement);
+            case "Манекен" -> {
+                replacePoint(map.targets, pos, replacement);
+                if (map.dummy != null && map.dummy.block().equals(pos)) map.dummy = replacement;
+            }
+            case "Ловушка" -> replacePoint(map.traps, pos, replacement);
+            case "Вход лобби" -> map.lobbyEntry = replacement;
+            case "Вход полигона" -> map.trainingEntry = replacement;
+            case "Возврат с полигона" -> map.trainingReturn = replacement;
+            default -> { return "Точка не найдена."; }
+        }
+        return "Точка обновлена.";
+    }
+
+    private static void replacePoint(List<ArenaSetup.Point> list, BlockPos pos, ArenaSetup.Point replacement) {
+        for (int i = 0; i < list.size(); i++) {
+            if (!list.get(i).block().equals(pos)) continue;
+            if (replacement == null) list.remove(i);
+            else list.set(i, replacement);
+            return;
+        }
+    }
+
     private static String link(ServerPlayer player, ServerLevel level, Session session, BlockPos target) {
         var map = MapLayout.get(level);
         var source = session.source;
+        if (session.reverse) {
+            var clicked = target;
+            target = source;
+            source = clicked;
+        }
         var door = AccessControl.anchor(level.m_8055_(target), target);
         var exit = MapLayout.sourceExit(level, target);
         switch (session.tool) {
@@ -561,17 +660,22 @@ public final class MapEditor {
                 target = door;
             }
             case POWER -> {
+                if (level.m_8055_(source).m_60795_() || GeneratorObjective.center(level, source) != null
+                        || FacilitySystems.consumer(level, source) != null) return "Выберите блок щитка.";
                 var current = map.links.getOrDefault(source, List.of()).stream().filter(link -> link.kind().equals("POWER")).toList();
                 if (current.isEmpty()) {
                     target = GeneratorObjective.center(level, target);
                     if (target == null) return "Сначала укажите генератор.";
+                    if (FacilitySystems.reservedGenerator(level, target, source)) return "Генератор уже связан с другим щитком.";
                 } else {
                     if (current.size() >= 3) return "Цепь заполнена. Уберите связь из списка.";
                     target = FacilitySystems.consumer(level, target);
                     if (target == null) return "Выберите дверь Changed либо пол в центре лифта.";
+                    for (var link : current) if (link.target().equals(target)) return "Это устройство уже в цепи.";
                 }
             }
             case TERMINAL -> {
+                if (level.m_8055_(source).m_60795_()) return "Выберите блок терминала.";
                 var generator = GeneratorObjective.center(level, target);
                 if (exit == null && generator == null && !level.m_8055_(target).m_60713_(StandardObjectives.PUMP.get())
                         && !level.m_8055_(target).m_60713_(StandardObjectives.PANEL.get())) return "Выберите задачу или выход.";
@@ -595,6 +699,11 @@ public final class MapEditor {
             case SECTOR -> {
                 if (level.m_8055_(target).m_60795_()) return "Выберите блок аварийного щитка.";
             }
+            case INTERCOM -> {
+                if (!level.m_8055_(source).m_60713_(Intercom.MICROPHONE.get())
+                        || !level.m_8055_(target).m_60713_(Intercom.SPEAKER.get())) return "Выберите микрофон и громкоговоритель.";
+                return Intercom.wiring(level).link(source, target, true) ? "Интерком связан." : "Связь уже есть или достигнут лимит.";
+            }
             case OBJECT -> { return "Выберите действие в меню."; }
         }
         if (source.equals(target) && session.tool != LinkKind.SECTOR) return "Источник и назначение должны отличаться.";
@@ -604,48 +713,89 @@ public final class MapEditor {
             destinations.removeIf(existing -> existing.kind().equals(link.kind()));
         }
         if (!destinations.contains(link) && destinations.size() < 24) destinations.add(link);
+        if (session.tool == LinkKind.POWER) {
+            if (session.reverse) {
+                session.source = source;
+                session.reverse = false;
+            }
+            if (destinations.stream().filter(entry -> entry.kind().equals("POWER")).count() == 3)
+                FacilityWiring.get(level).unlink(source);
+        }
         map.m_77762_();
         return "Связь · " + coordinates(source) + " → " + coordinates(target);
     }
 
+    private static List<MapLayout.Link> targets(ServerLevel level, Session session) {
+        BlockPos source = selectedLinksPosition(level, session);
+        if (source == null) return List.of();
+        var map = MapLayout.get(level);
+        var access = AccessControl.get(level);
+        var wiring = Intercom.wiring(level);
+        var entries = new java.util.LinkedHashSet<>(map.links.getOrDefault(source, List.of()));
+        access.linkedDoors(source).forEach(pos -> entries.add(new MapLayout.Link("READER", pos)));
+        access.readers(source).forEach(pos -> entries.add(new MapLayout.Link("KEYPAD", pos)));
+        wiring.speakers(source).forEach(pos -> entries.add(new MapLayout.Link("INTERCOM", pos)));
+        wiring.microphones(source).forEach(pos -> entries.add(new MapLayout.Link("MICROPHONE", pos)));
+        var facility = FacilityWiring.get(level);
+        var legacy = facility.circuit(source);
+        if (legacy != null) for (var pos : List.of(legacy.generator(), legacy.first(), legacy.second()))
+            entries.add(new MapLayout.Link("LEGACY_POWER", pos));
+        if (GeneratorObjective.center(level, source) != null) {
+            map.links.forEach((panel, links) -> {
+                if (links.stream().filter(link -> link.kind().equals("POWER")).findFirst()
+                        .filter(link -> link.target().equals(source)).isPresent())
+                    entries.add(new MapLayout.Link("PANEL", panel));
+            });
+            facility.circuits().stream().filter(circuit -> circuit.generator().equals(source))
+                    .forEach(circuit -> entries.add(new MapLayout.Link("PANEL", circuit.panel())));
+        }
+        return List.copyOf(entries);
+    }
+
     private static String removeLink(ServerPlayer player, ServerLevel level, MapLayout map, Session session, String value) {
-        var pos = selectedLinksPosition(level, session);
-        if (pos == null) return "Нет связей.";
-        var links = map.links.get(pos);
-        if (session.tool == LinkKind.READER) {
-            links = map.links.computeIfAbsent(pos, ignored -> new ArrayList<>());
-            for (var door : AccessControl.get(level).linkedDoors(pos)) {
-                var link = new MapLayout.Link("READER", door);
-                if (!links.contains(link)) links.add(link);
-            }
-        }
-        var door = AccessControl.anchor(level.m_8055_(pos), pos);
-        if (door != null) {
-            var readers = List.copyOf(AccessControl.get(level).readers(door));
-            int entry = index(value, (links == null ? 0 : links.size()) + readers.size());
-            if (entry >= (links == null ? 0 : links.size())) {
-                var reader = readers.get(entry - (links == null ? 0 : links.size()));
-                String error = AccessControl.get(level).changeLink(level, reader, door, false);
-                var mapped = map.links.get(reader);
-                if (error == null && mapped != null) mapped.removeIf(link -> link.kind().equals("READER") && link.target().equals(door));
-                return error == null ? "Кейпад отвязан." : error;
-            }
-        }
-        if (links == null) return "Нет связей.";
-        int index = index(value, links.size());
+        var source = selectedLinksPosition(level, session);
+        var entries = targets(level, session);
+        int index = index(value, entries.size());
         if (index < 0) return "Выберите связь.";
-        var link = links.remove(index);
-        if (link.kind().equals("READER")) AccessControl.get(level).changeLink(level, pos, link.target(), false);
-        if (link.kind().equals("POWER") && links.stream().filter(entry -> entry.kind().equals("POWER")).count() < 2) {
-            links.removeIf(entry -> entry.kind().equals("POWER"));
+        var link = entries.get(index);
+        var access = AccessControl.get(level);
+        var target = link.target();
+        switch (link.kind()) {
+            case "KEYPAD" -> {
+                var error = access.changeLink(level, target, source, false);
+                if (error != null) return error;
+                removeMapLink(map, target, new MapLayout.Link("READER", source));
+            }
+            case "READER" -> {
+                access.changeLink(level, source, target, false);
+                removeMapLink(map, source, link);
+            }
+            case "INTERCOM" -> Intercom.wiring(level).link(source, target, false);
+            case "MICROPHONE" -> Intercom.wiring(level).link(target, source, false);
+            case "LEGACY_POWER", "PANEL" -> {
+                var panel = link.kind().equals("PANEL") ? target : source;
+                FacilityWiring.get(level).unlink(panel);
+                var links = map.links.get(panel);
+                if (links != null) links.removeIf(entry -> entry.kind().equals("POWER"));
+            }
+            default -> removeMapLink(map, source, link);
         }
-        if (links.isEmpty()) map.links.remove(pos);
         return "Связь удалена.";
+    }
+
+    private static void removeMapLink(MapLayout map, BlockPos source, MapLayout.Link link) {
+        var links = map.links.get(source);
+        if (links == null) return;
+        links.remove(link);
+        if (link.kind().equals("POWER") && links.stream().filter(entry -> entry.kind().equals("POWER")).count() < 2)
+            links.removeIf(entry -> entry.kind().equals("POWER"));
+        if (links.isEmpty()) map.links.remove(source);
     }
 
     private static BlockPos selectedLinksPosition(ServerLevel level, Session session) {
         var selected = session.source;
-        if (session.tool == LinkKind.EXIT && MapLayout.sourceExit(level, selected) != null) return MapLayout.sourceExit(level, selected).point().block();
+        var exit = MapLayout.sourceExit(level, selected);
+        if (exit != null) return exit.point().block();
         return selected;
     }
 
@@ -807,6 +957,27 @@ public final class MapEditor {
         }
         if (session.source != null) {
             MapLayout.put(tag, "Source", session.source);
+            var selected = MapObject.at(level, session.source);
+            var kind = session.entity != null ? MapObject.Kind.NPC : selected == null ? MapObject.Kind.DEVICE : selected.kind();
+            tag.m_128359_("Kind", kind.name());
+            if (kind == MapObject.Kind.VENT) {
+                var label = VentNetwork.get(level).configured(session.source);
+                if (label != null) {
+                    tag.m_128359_("VentName", label.name());
+                    for (var zone : AccessZone.values()) if (zone.label.equals(label.zone())) tag.m_128405_("VentZone", zone.ordinal());
+                }
+            }
+            if (kind == MapObject.Kind.LOOT)
+                tag.m_128359_("ItemName", FloorLootSpawns.get(level).item(session.source).m_41786_().getString());
+            if (kind == MapObject.Kind.POINT) {
+                var name = MapObject.pointName(level, map, session.source);
+                if (name != null) tag.m_128359_("PointName", name);
+            }
+            var exit = MapLayout.sourceExit(level, session.source);
+            if (kind == MapObject.Kind.EXIT && exit != null) {
+                tag.m_128359_("ExitName", exit.kind().label);
+                tag.m_128379_("Plain", exit.kind() == ExitSite.Kind.PLAIN);
+            }
             var state = level.m_8055_(session.source);
             var door = AccessControl.anchor(state, session.source);
             if (door != null) {
@@ -823,19 +994,12 @@ public final class MapEditor {
             if (rule != null) {
                 tag.m_128405_("Minutes", rule.minutes());
                 tag.m_128405_("Generators", rule.generators());
+            } else if (exit != null) {
+                tag.m_128405_("Minutes", RoundRules.STANDARD.opensAt(exit.kind()) / RoundRules.MINUTE);
+                tag.m_128405_("Generators", exit.kind().power);
             }
             var positions = new ListTag();
-            var source = selectedLinksPosition(level, session);
-            var active = new ArrayList<>(map.links.getOrDefault(source, List.of()));
-            if (session.tool == LinkKind.READER) {
-                for (var linked : AccessControl.get(level).linkedDoors(source)) {
-                    var link = new MapLayout.Link("READER", linked);
-                    if (!active.contains(link)) active.add(link);
-                }
-            }
-            if (door != null) for (var reader : AccessControl.get(level).readers(door))
-                active.add(new MapLayout.Link("KEYPAD", reader));
-            for (var link : active) {
+            for (var link : targets(level, session)) {
                 var entry = new CompoundTag();
                 entry.m_128359_("Kind", link.kind());
                 MapLayout.put(entry, "Pos", link.target());

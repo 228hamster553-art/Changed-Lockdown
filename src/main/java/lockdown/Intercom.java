@@ -97,6 +97,35 @@ public final class Intercom implements VoicechatPlugin {
 
         private Wiring() {}
 
+        List<BlockPos> speakers(BlockPos microphone) { return List.copyOf(links.getOrDefault(microphone, Set.of())); }
+
+        List<BlockPos> microphones(BlockPos speaker) {
+            return links.entrySet().stream().filter(entry -> entry.getValue().contains(speaker)).map(Map.Entry::getKey).toList();
+        }
+
+        boolean link(BlockPos microphone, BlockPos speaker, boolean add) {
+            var speakers = links.computeIfAbsent(microphone, key -> new LinkedHashSet<>());
+            boolean changed = add ? speakers.size() < MAX_SPEAKERS && speakers.add(speaker) : speakers.remove(speaker);
+            if (speakers.isEmpty()) links.remove(microphone);
+            if (changed) m_77762_();
+            return changed;
+        }
+
+        void transform(MapLayout.Box box, java.util.function.UnaryOperator<BlockPos> point, boolean copy, boolean copyLinks) {
+            if (copy && !copyLinks) return;
+            var moved = new HashMap<BlockPos, Set<BlockPos>>();
+            links.forEach((microphone, speakers) -> {
+                boolean inside = box.contains(microphone);
+                if (copy && !inside) return;
+                var source = inside ? point.apply(microphone) : microphone;
+                var targets = moved.computeIfAbsent(source, key -> new LinkedHashSet<>());
+                speakers.forEach(speaker -> targets.add(box.contains(speaker) ? point.apply(speaker) : speaker));
+            });
+            if (!copy) links.clear();
+            links.putAll(moved);
+            m_77762_();
+        }
+
         Wiring(CompoundTag tag) {
             var list = tag.m_128437_("Links", 10);
             for (int i = 0; i < list.size(); i++) {
